@@ -14,12 +14,15 @@ dist/
 venv/
 env/
 ENV/
-computer_vision/venv/
+**/venv/
+**/.venv/
 
 # ─── Environment Files ────────────────────────────────────────────────────────
 .env
 .env.local
 .env.*.local
+**/.env
+**/.env.local
 # Keep .env.example (template, safe to commit)
 
 # ─── IDE ──────────────────────────────────────────────────────────────────────
@@ -38,18 +41,21 @@ htmlcov/
 
 # ─── ML Artifacts ─────────────────────────────────────────────────────────────
 # Commit model artifacts deliberately, not accidentally
-app/ml/artifacts/*.pkl
-app/ml/artifacts/*.joblib
-app/ml/artifacts/*.pt
-app/ml/artifacts/*.bin
+**/app/ml/artifacts/*.pkl
+**/app/ml/artifacts/*.joblib
+**/app/ml/artifacts/*.pt
+**/app/ml/artifacts/*.bin
 
 # ─── Uploads (user files — never commit) ─────────────────────────────────────
 uploads/
 temp_uploads/
+**/uploads/
+**/temp_uploads/
 
 # ─── Logs ─────────────────────────────────────────────────────────────────────
 *.log
 logs/
+**/logs/
 
 # ─── Database ─────────────────────────────────────────────────────────────────
 *.db
