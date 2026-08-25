@@ -1,0 +1,17 @@
+# Python virtual environments
+venv/
+.venv/
+env/
+
+# Computer vision virtual environment
+computer_vision/venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Environment variables
+.env
+
+# VS Code
+.vscode/
