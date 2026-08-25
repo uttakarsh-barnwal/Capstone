@@ -1,0 +1,59 @@
+# ─── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ─── Virtual Environments ─────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ─── Environment Files ────────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+# Keep .env.example (template, safe to commit)
+
+# ─── IDE ──────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ─── Testing ──────────────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+*.coveragerc
+
+# ─── ML Artifacts ─────────────────────────────────────────────────────────────
+# Commit model artifacts deliberately, not accidentally
+app/ml/artifacts/*.pkl
+app/ml/artifacts/*.joblib
+app/ml/artifacts/*.pt
+app/ml/artifacts/*.bin
+
+# ─── Uploads (user files — never commit) ─────────────────────────────────────
+uploads/
+temp_uploads/
+
+# ─── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ─── Database ─────────────────────────────────────────────────────────────────
+*.db
+*.sqlite3
+
+# ─── Type Checkers ────────────────────────────────────────────────────────────
+.mypy_cache/
+.dmypy.json
