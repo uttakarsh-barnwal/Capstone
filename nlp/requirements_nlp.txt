@@ -1,0 +1,21 @@
+# Core ML & NLP Frameworks
+torch>=2.0.0
+torchaudio>=2.0.0
+faster-whisper>=1.0.0
+openai-whisper>=20231117
+sentence-transformers>=2.2.2
+scikit-learn>=1.2.0
+spacy>=3.7.0
+nltk>=3.8.1
+
+# Audio processing & numerical libraries
+soundfile>=0.12.1
+numpy>=1.24.0
+scipy>=1.10.0
+
+# Configuration & environment management
+python-dotenv>=1.0.0
+
+# Testing & quality assurance
+pytest>=7.4.0
+pytest-mock>=3.11.1

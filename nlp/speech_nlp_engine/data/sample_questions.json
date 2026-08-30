@@ -1,0 +1,108 @@
+[
+  {
+    "id": "tech_001",
+    "question_type": "technical",
+    "question": "What is the difference between a process and a thread?",
+    "reference_answer": "A process is an executing instance of an application with its own dedicated memory space, resources, and execution state. A thread is the smallest unit of execution within a process that shares the process's memory address space and resources with other threads, enabling concurrent execution with lower overhead.",
+    "expected_keywords": [
+      "process",
+      "thread",
+      "memory space",
+      "execution",
+      "overhead",
+      "concurrency",
+      "shared memory"
+    ]
+  },
+  {
+    "id": "tech_002",
+    "question_type": "technical",
+    "question": "Explain how indexing improves query performance in relational databases.",
+    "reference_answer": "Database indexing creates auxiliary data structures such as B-Trees or Hash indexes on specific columns. Instead of performing full table scans requiring linear time O(N), the database engine can traverse indexed structures in logarithmic time O(log N) to locate matching rows quickly, drastically reducing disk I/O operations.",
+    "expected_keywords": [
+      "indexing",
+      "B-Tree",
+      "full table scan",
+      "disk I/O",
+      "query performance",
+      "lookup",
+      "logarithmic time"
+    ]
+  },
+  {
+    "id": "tech_003",
+    "question_type": "technical",
+    "question": "What are ACID properties in database transactions and why do they matter?",
+    "reference_answer": "ACID stands for Atomicity, Consistency, Isolation, and Durability. Atomicity guarantees all operations in a transaction succeed or all roll back. Consistency maintains schema integrity rules. Isolation ensures concurrent transactions execute without interference. Durability guarantees committed changes persist even after a system crash or power outage.",
+    "expected_keywords": [
+      "atomicity",
+      "consistency",
+      "isolation",
+      "durability",
+      "rollback",
+      "transaction",
+      "integrity"
+    ]
+  },
+  {
+    "id": "hr_001",
+    "question_type": "hr",
+    "question": "How do you handle constructive criticism or negative feedback from your peers?",
+    "reference_answer": "I view constructive feedback as a crucial tool for professional growth. When receiving critique, I listen actively without becoming defensive, ask clarifying questions to understand the underlying gap, and formulate an actionable plan to iterate on the deliverable. Follow-up reviews ensure that expectations are met.",
+    "expected_keywords": [
+      "feedback",
+      "constructive",
+      "listen actively",
+      "growth",
+      "clarifying questions",
+      "actionable plan",
+      "iterate"
+    ]
+  },
+  {
+    "id": "hr_002",
+    "question_type": "hr",
+    "question": "Describe a scenario where you faced competing deadlines with limited resources.",
+    "reference_answer": "When multiple project deadlines coincided, I performed an impact versus urgency matrix to prioritize deliverables. I communicated transparently with stakeholders to manage scope and renegotiate less critical deadlines, automated repetitive validation steps, and delivered high-priority milestone items on schedule.",
+    "expected_keywords": [
+      "prioritize",
+      "deadlines",
+      "stakeholders",
+      "communication",
+      "impact",
+      "scope",
+      "milestones"
+    ]
+  },
+  {
+    "id": "project_001",
+    "question_type": "project",
+    "question": "Describe a significant project where you had to migrate an architecture or reduce technical debt.",
+    "reference_answer": "In our payment processing system, legacy monolithic batch jobs caused high latency and frequent timeouts. I led the migration to an asynchronous event-driven pipeline using message queues. We decomposed the service progressively via the Strangler Fig pattern, introduced end-to-end integration tests, and reduced processing latency by 65% with zero downtime.",
+    "expected_keywords": [
+      "migration",
+      "technical debt",
+      "event-driven",
+      "latency",
+      "message queues",
+      "zero downtime",
+      "integration tests"
+    ]
+  },
+  {
+    "id": "project_002",
+    "question_type": "project",
+    "question": "How do you ensure reliability and observability when deploying production software?",
+    "reference_answer": "Reliability and observability require structured telemetry across logs, metrics, and distributed tracing. In our deployment pipeline, we utilized automated canary rollouts and health check probes. We set up real-time dashboards with alerts on error rates and latency percentiles to detect regressions before they impact users.",
+    "expected_keywords": [
+      "observability",
+      "telemetry",
+      "metrics",
+      "distributed tracing",
+      "canary rollouts",
+      "alerts",
+      "error rates",
+      "reliability"
+    ]
+  }
+]
