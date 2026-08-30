@@ -1,1 +1,8 @@
-"""app/api/routes/__init__.py"""
+__all__ = [
+    "auth",
+    "resumes",
+    "health",
+    "users",
+    "interviews",
+    "evaluation",
+]

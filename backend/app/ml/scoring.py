@@ -1,79 +1,42 @@
 """
 app/ml/scoring.py
 ──────────────────
-Score-to-label and recommendation mapping logic.
+Score-to-label and recommendation mapping logic for the Smart Interview Platform.
 Keeps the "human-readable" output decisions separate from model inference.
-
-To change thresholds or recommendations, edit only this file —
-model.py and the API remain untouched.
 """
 from __future__ import annotations
 
 from typing import Optional
 
-# ─── Engagement Scoring ───────────────────────────────────────────────────────
+# ─── Interview Scoring ────────────────────────────────────────────────────────
 
-ENGAGEMENT_THRESHOLDS = [
-    (80.0, "high_engagement",   "Excellent engagement! Keep up the current study pattern."),
-    (50.0, "medium_engagement", "Good progress. Consider increasing interaction frequency."),
-    (0.0,  "low_engagement",    "Low engagement detected. Try breaking your session into shorter, focused intervals."),
+TECHNICAL_THRESHOLDS = [
+    (85.0, "strong_technical", "Excellent technical knowledge! Your answers were accurate and detailed."),
+    (60.0, "average_technical", "Good fundamental knowledge, but some answers lacked depth. Consider reviewing advanced concepts."),
+    (0.0,  "weak_technical", "Several inaccuracies detected. We recommend reviewing the core technologies for this role."),
 ]
 
-PRODUCTIVITY_THRESHOLDS = [
-    (80.0, "high_productivity",    "Outstanding productivity. You are making great progress!"),
-    (50.0, "medium_productivity",  "Moderate productivity. Reduce interruptions to improve focus."),
-    (0.0,  "low_productivity",     "Low productivity detected. Consider using the Pomodoro technique."),
+COMMUNICATION_THRESHOLDS = [
+    (85.0, "strong_communication", "Outstanding communication. You spoke clearly and concisely."),
+    (60.0, "average_communication", "Good communication, but try to reduce filler words and structure your thoughts more clearly."),
+    (0.0,  "weak_communication", "Communication was unclear at times. Practice structuring your answers using the STAR method."),
 ]
-
-DIFFICULTY_LABELS = {
-    0: ("easy",   "The material appears straightforward. Consider increasing difficulty."),
-    1: ("medium", "The material is at an appropriate difficulty level. Keep going!"),
-    2: ("hard",   "You are finding this material challenging. Consider reviewing prerequisites."),
-}
-
 
 def score_to_label_and_recommendation(
     score: float,
-    prediction_type: str = "engagement",
+    prediction_type: str = "technical",
 ) -> tuple[str, str]:
     """
     Convert a numeric score (0–100) to a human-readable label and recommendation.
-
-    Parameters
-    ----------
-    score:
-        The numeric prediction score.
-    prediction_type:
-        Determines which threshold table to use.
-
-    Returns
-    -------
-    (label, recommendation)
     """
     thresholds = (
-        ENGAGEMENT_THRESHOLDS
-        if prediction_type in ("engagement", "recommendation")
-        else PRODUCTIVITY_THRESHOLDS
+        TECHNICAL_THRESHOLDS
+        if prediction_type == "technical"
+        else COMMUNICATION_THRESHOLDS
     )
 
     for threshold, label, recommendation in thresholds:
         if score >= threshold:
             return label, recommendation
 
-    # Fallback (should not be reached with thresholds starting at 0)
     return "unknown", "Unable to determine recommendation."
-
-
-def class_index_to_label(
-    class_index: int,
-    prediction_type: str = "difficulty",
-) -> tuple[str, str]:
-    """
-    Convert a classifier output index to a label and recommendation.
-
-    Returns
-    -------
-    (label, recommendation)
-    """
-    label_info = DIFFICULTY_LABELS.get(class_index, ("unknown", "No recommendation available."))
-    return label_info

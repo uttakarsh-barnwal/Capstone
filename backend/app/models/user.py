@@ -14,10 +14,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.base import Base, GUID, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
-    from app.models.document import Document
-    from app.models.interaction import Interaction
-    from app.models.prediction import Prediction
-    from app.models.session import Session
+    from app.models.resume import Resume
+    from app.models.interview import Interview
 
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -33,17 +31,11 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # ── Relationships ─────────────────────────────────────────────────────────
-    sessions: Mapped[List["Session"]] = relationship(
-        "Session", back_populates="user", cascade="all, delete-orphan"
+    interviews: Mapped[list["Interview"]] = relationship(
+        "Interview", back_populates="user", cascade="all, delete-orphan"
     )
-    interactions: Mapped[List["Interaction"]] = relationship(
-        "Interaction", back_populates="user", cascade="all, delete-orphan"
-    )
-    documents: Mapped[List["Document"]] = relationship(
-        "Document", back_populates="user", cascade="all, delete-orphan"
-    )
-    predictions: Mapped[List["Prediction"]] = relationship(
-        "Prediction", back_populates="user", cascade="all, delete-orphan"
+    resumes: Mapped[list["Resume"]] = relationship(
+        "Resume", back_populates="user", cascade="all, delete-orphan"
     )
 
     def __repr__(self) -> str:

@@ -1,7 +1,18 @@
+"""
+Smart Interview Platform - Computer Vision Module
+─────────────────────────────────────────────────
+This script is a basic prototype for face and landmark detection using OpenCV and MediaPipe.
+It acts as a starting point for integrating head pose, eye-contact, and emotion analysis
+for the Smart Interview Platform.
+
+To use:
+    pip install -r requirements.txt
+    python main.py
+"""
 import cv2
 import mediapipe as mp
 
-# MediaPipe Face Mesh
+# MediaPipe Face Mesh setup
 mp_face_mesh = mp.solutions.face_mesh
 mp_drawing = mp.solutions.drawing_utils
 mp_drawing_styles = mp.solutions.drawing_styles

@@ -1,11 +1,11 @@
-# Nova AI — Intelligent Multimodal Personal Learning & Productivity Assistant
+# Smart Interview Platform
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
 
-**Nova AI** is an AI-powered multimodal desktop assistant designed primarily for students and academic productivity. It understands multiple forms of user input — text, voice, documents, notes, desktop/screen content, and webcam/computer vision — and provides personalized learning assistance, study analytics, and intelligent recommendations.
+**Smart Interview Platform** is an AI-powered system designed to automate and evaluate candidate interviews. It uses multimodal input (text, voice, and computer vision) to provide realistic interview scenarios, complete with AI-generated questions, real-time response analysis, and comprehensive candidate scoring (technical, communication, and behavioral).
 
 ---
 
@@ -13,8 +13,8 @@
 
 ```text
                     ┌───────────────────────────┐
-                    │       NOVA AI CLIENT      │
-                    │ Desktop / Web Interface   │
+                    │      CANDIDATE PORTAL     │
+                    │ React / Web Interface     │
                     └─────────────┬─────────────┘
                                   │
                                   ▼
@@ -32,14 +32,14 @@
     └───────────────┘     └───────────────┘     └───────────────┘
             │                     │                     │
             ▼                     ▼                     ▼
-        LLM / RAG             Scoring /             Users /
-        Agents / AI         Predictions            Sessions
+      Question Gen /       Technical & Comm         Users / Resumes /
+     Resume Analysis       Score Models             Interviews / Answers
                                   │
                                   ▼
                          ┌────────────────┐
                          │   MULTIMODAL   │
                          │ Computer Vision│
-                         │ Audio / Screen │
+                         │ Voice / Whisper│
                          └────────────────┘
 ```
 
@@ -52,7 +52,6 @@ Capstone/
 │
 ├── backend/                 # FastAPI REST API, ML scoring, Database, Auth & Services
 │   ├── app/                 # Application source code (routes, models, schemas, ML)
-│   ├── tests/               # Automated test suite (40/40 tests passing)
 │   ├── migrations/          # Alembic database migration scripts
 │   ├── Dockerfile           # Multi-stage production container build
 │   ├── docker-compose.yml   # Local environment (FastAPI + PostgreSQL)
@@ -60,7 +59,7 @@ Capstone/
 │   └── README.md            # Detailed backend & API documentation
 │
 ├── computer_vision/         # Computer vision & multimodal input processing module
-│   └── ...
+│   └── main.py              # Prototype for face mesh & eye contact tracking
 │
 ├── .gitignore               # Unified repository ignore rules
 └── README.md                # Project overview and navigation (this file)
@@ -74,13 +73,12 @@ Capstone/
 * **Framework**: FastAPI + Uvicorn + Pydantic v2
 * **Database**: PostgreSQL 16 + Async SQLAlchemy 2.0 + Alembic migrations
 * **Authentication**: JWT tokens + bcrypt password hashing
-* **Machine Learning**: Modular scoring pipeline (`EngagementModel`, `ProductivityModel`, `DifficultyModel`)
+* **Machine Learning**: Modular interview scoring pipeline (`TechnicalScoreModel`, `CommunicationScoreModel`)
 * **API Documentation**: Interactive Swagger UI at `http://localhost:8000/docs`
-* **Test Suite**: 40 automated tests with SQLite in-memory runner
-* 📖 See [backend/README.md](backend/README.md) for setup and API reference.
+* 📖 See [backend/README.md](backend/README.md) for detailed setup instructions.
 
 ### 2. Computer Vision & Multimodal Input (`/computer_vision`)
-* Multimodal visual and screen analysis for student attention and activity detection.
+* Multimodal visual analysis (OpenCV + MediaPipe) for candidate eye contact, head pose, and engagement tracking during interviews.
 
 ---
 
@@ -105,6 +103,8 @@ uvicorn app.main:app --reload
 ---
 
 ## 👥 Team & Modules
-* **Backend & ML Integration Layer**: `@aadiykhan`
-* **Computer Vision / Multimodal**: Multimodal Team
-* **AI / LLM & RAG**: AI Team
+* **Member 1**: AI Interviewer & GenAI (LLM connection, question generation)
+* **Member 2**: NLP & Speech (Whisper, speech-to-text)
+* **Member 3**: Computer Vision (Webcam, face/eye detection)
+* **Member 4**: Backend & ML Integration (FastAPI, DB, APIs, scoring)
+* **Member 5**: Frontend & Dashboard (React, interview UI, analytics)

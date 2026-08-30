@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, documents, health, interactions, predictions, sessions, users
+from app.api.routes import auth, resumes, health, users
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 
@@ -59,18 +59,16 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version=settings.app_version,
         description=(
-            "**Nova AI Backend** — The central integration layer for the Nova AI "
-            "multimodal student productivity assistant.\n\n"
+            "**Smart Interview Platform** — The central integration layer for the AI Interviewer.\n\n"
             "## Authentication\n"
             "Use the **Authorize** button to enter your Bearer JWT token after logging in.\n\n"
             "## API Groups\n"
             "- **Health** — liveness and readiness probes\n"
             "- **Authentication** — register and login\n"
-            "- **Users** — user profile management\n"
-            "- **Sessions** — study session lifecycle\n"
-            "- **Interactions** — multimodal interaction logging\n"
-            "- **Predictions** — ML scoring and engagement prediction\n"
-            "- **Documents** — file upload and metadata management\n"
+            "- **Users** — candidate profile management\n"
+            "- **Interviews** — interview session lifecycle, questions, and answers\n"
+            "- **Evaluation** — ML scoring and candidate analytics\n"
+            "- **Documents** — Resume/CV upload and management\n"
         ),
         docs_url="/docs",
         redoc_url="/redoc",
@@ -96,10 +94,11 @@ def create_app() -> FastAPI:
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(users.router, prefix=API_PREFIX)
-    app.include_router(sessions.router, prefix=API_PREFIX)
-    app.include_router(interactions.router, prefix=API_PREFIX)
-    app.include_router(predictions.router, prefix=API_PREFIX)
-    app.include_router(documents.router, prefix=API_PREFIX)
+    app.include_router(resumes.router, prefix=API_PREFIX)
+    
+    from app.api.routes import interviews, evaluation
+    app.include_router(interviews.router, prefix=API_PREFIX)
+    app.include_router(evaluation.router, prefix=API_PREFIX)
 
     return app
 
