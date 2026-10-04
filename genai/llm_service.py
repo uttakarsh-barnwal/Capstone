@@ -1,9 +1,10 @@
 """
-LLM service: wraps calls to the OpenAI API for two tasks:
+LLM service: wraps calls to the Groq API (OpenAI-compatible) for:
   1. Structured resume analysis
   2. Interview question generation
+  3. Answer evaluation + adaptive follow-up question generation (Review 2)
 
-Both functions ask the model to return JSON, which is then validated
+All functions ask the model to return JSON, which is then validated
 against our Pydantic schemas (schemas.py). This guarantees the output
 is always safe to hand off to Member 4's backend/DB layer.
 """
@@ -13,7 +14,14 @@ import os
 from openai import OpenAI
 from dotenv import load_dotenv
 
-from schemas import ResumeAnalysis, QuestionSet, Question
+from schemas import (
+    ResumeAnalysis,
+    QuestionSet,
+    Question,
+    AnswerEvaluation,
+    FollowUpQuestion,
+    AnswerEvaluationResult,
+)
 
 load_dotenv()
 
@@ -90,3 +98,62 @@ def generate_questions(job_role: str, resume_analysis: ResumeAnalysis, num_quest
     data = _call_llm_json(system_prompt, user_prompt)
     questions = [Question(**q) for q in data.get("questions", [])]
     return QuestionSet(job_role=job_role, questions=questions)
+
+
+def evaluate_answer(
+    question_text: str,
+    question_category: str,
+    candidate_answer: str,
+    job_role: str,
+    generate_follow_up: bool = True,
+) -> AnswerEvaluationResult:
+    """
+    Evaluate a candidate's answer to a single interview question, and
+    optionally generate an adaptive follow-up question based on what
+    they said.
+
+    Args:
+        question_text: the original question asked
+        question_category: "HR" | "Technical" | "Behavioral"
+        candidate_answer: transcribed text of the candidate's answer
+                          (this is where Member 2's Whisper output plugs in)
+        job_role: target job role, for context
+        generate_follow_up: whether to also generate a follow-up question
+    """
+    system_prompt = (
+        "You are an expert interview evaluator. Score the candidate's answer "
+        "to the given interview question. Be fair but rigorous. Respond ONLY "
+        "with a JSON object matching this schema: {"
+        '"relevance_score": integer 0-10, '
+        '"technical_accuracy_score": integer 0-10 (use 0 if the question is not technical), '
+        '"communication_score": integer 0-10, '
+        '"overall_score": integer 0-10, '
+        '"strengths": [string], '
+        '"weaknesses": [string], '
+        '"feedback": string (1-2 sentences, actionable and specific)'
+        + (
+            ', "follow_up_question": {"question_text": string, "reason": string} '
+            "(a natural follow-up that probes deeper into something specific the "
+            "candidate said; omit this key entirely if the answer was too short "
+            "or off-topic to build a follow-up from)"
+            if generate_follow_up
+            else ""
+        )
+        + "}"
+    )
+    user_prompt = (
+        f"Target job role: {job_role}\n"
+        f"Question category: {question_category}\n"
+        f"Question asked: {question_text}\n\n"
+        f"Candidate's answer (transcribed from speech, may contain minor "
+        f"transcription errors \u2014 evaluate the content, not the transcription):\n"
+        f"{candidate_answer[:3000]}"
+    )
+
+    data = _call_llm_json(system_prompt, user_prompt)
+
+    follow_up_data = data.pop("follow_up_question", None)
+    evaluation = AnswerEvaluation(**data)
+    follow_up = FollowUpQuestion(**follow_up_data) if follow_up_data else None
+
+    return AnswerEvaluationResult(evaluation=evaluation, follow_up_question=follow_up)

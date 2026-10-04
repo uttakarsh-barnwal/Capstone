@@ -7,7 +7,7 @@ Keep this file as the single source of truth for the shape of your data.
 """
 
 from pydantic import BaseModel, Field
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 
 class ResumeAnalysis(BaseModel):
@@ -37,3 +37,30 @@ class InterviewPrepResult(BaseModel):
     """Combined output returned by the /analyze-resume endpoint."""
     resume_analysis: ResumeAnalysis
     question_set: QuestionSet
+
+
+# ---------------------------------------------------------------------------
+# Review 2 additions: answer evaluation + adaptive follow-up questions
+# ---------------------------------------------------------------------------
+
+class AnswerEvaluation(BaseModel):
+    """Structured evaluation of a single candidate answer to a question."""
+    relevance_score: int = Field(..., ge=0, le=10, description="How relevant the answer is to the question (0-10)")
+    technical_accuracy_score: int = Field(..., ge=0, le=10, description="Technical correctness (0-10). Use 0 for non-technical questions.")
+    communication_score: int = Field(..., ge=0, le=10, description="Grammar, clarity, and structure of the answer (0-10)")
+    overall_score: int = Field(..., ge=0, le=10, description="Overall quality of the answer (0-10)")
+    strengths: List[str] = Field(default_factory=list, description="What the candidate did well in this answer")
+    weaknesses: List[str] = Field(default_factory=list, description="What could be improved in this answer")
+    feedback: str = Field(default="", description="1-2 sentence actionable feedback for the candidate")
+
+
+class FollowUpQuestion(BaseModel):
+    """An adaptive follow-up question generated from a candidate's answer."""
+    question_text: str
+    reason: str = Field(default="", description="Why this follow-up was asked, e.g. 'probes deeper into mentioned project'")
+
+
+class AnswerEvaluationResult(BaseModel):
+    """Combined output returned by the /evaluate-answer endpoint."""
+    evaluation: AnswerEvaluation
+    follow_up_question: Optional[FollowUpQuestion] = None
