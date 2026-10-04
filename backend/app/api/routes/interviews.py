@@ -1,77 +1,235 @@
 """
 app/api/routes/interviews.py
 ────────────────────────────
-API routes for Interview sessions.
-"""
-from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List
-import uuid
+Strengthened API routes for the Smart Interview Platform.
 
-from app.schemas.interview import InterviewCreate, InterviewResponse
-from app.schemas.question import QuestionResponse
-from app.schemas.answer import AnswerCreate, AnswerResponse
+Features:
+  - Resume-to-interview preparation pipeline (PDF/DOCX parsing + GenAI role analysis + question generation)
+  - Interview session lifecycle (start, questions, dynamic answers)
+  - Deep answer evaluation with Groq/LLM and heuristic fallbacks
+  - Adaptive follow-up question generation
+  - Multimodal telemetry ingestion (eye contact, head pose, attentiveness)
+  - Overall score calculation and hiring decision generation
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile, status
+from pydantic import BaseModel, Field
+
+from app.services.genai_service import extract_resume_text, genai_service
+from app.services.interview_service import interview_session_manager
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/interviews", tags=["Interviews"])
 
-@router.post("/", response_model=InterviewResponse, status_code=status.HTTP_201_CREATED)
-async def create_interview(interview: InterviewCreate):
-    """Start a new interview session."""
-    # Placeholder implementation
+
+# ─── Pydantic Request / Response Schemas ───────────────────────────────────────
+
+class StartInterviewRequest(BaseModel):
+    job_role: str = Field(default="Backend Developer", max_length=200)
+    candidate_name: str = Field(default="Candidate", max_length=200)
+    resume_id: Optional[uuid.UUID] = None
+    resume_analysis: Optional[Dict[str, Any]] = None
+    questions: Optional[List[Dict[str, Any]]] = None
+
+
+class SubmitAnswerRequest(BaseModel):
+    answer_text: str = Field(..., min_length=1, max_length=15000, description="Candidate response text")
+    audio_storage_path: Optional[str] = Field(None, max_length=512)
+    multimodal_snapshot: Optional[Dict[str, Any]] = None
+
+
+class MultimodalTelemetryRequest(BaseModel):
+    eye_contact_ratio: Optional[float] = Field(default=85.0, ge=0.0, le=100.0)
+    attentiveness_score: Optional[float] = Field(default=88.0, ge=0.0, le=100.0)
+    head_pose_stability: Optional[float] = Field(default=90.0, ge=0.0, le=100.0)
+    speaking_pace_wpm: Optional[float] = Field(default=135.0, ge=0.0, le=500.0)
+    filler_words_count: Optional[int] = Field(default=2, ge=0, le=1000)
+    tab_switches_count: Optional[int] = Field(default=0, ge=0, le=1000)
+    gaze_anomalies_count: Optional[int] = Field(default=0, ge=0, le=1000)
+    multiple_faces_detected: Optional[int] = Field(default=0, ge=0, le=1000)
+
+
+class LiveEvaluateRequest(BaseModel):
+    question_text: str = Field(..., min_length=1, max_length=2000)
+    question_category: str = Field(default="Technical", max_length=50)
+    candidate_answer: str = Field(..., min_length=1, max_length=15000)
+    job_role: str = Field(default="Software Engineer", max_length=200)
+    generate_follow_up: bool = True
+
+
+# ─── Endpoints ────────────────────────────────────────────────────────────────
+
+@router.post("/prepare-from-resume", status_code=status.HTTP_200_OK)
+async def prepare_from_resume(
+    job_role: str = Form("Full Stack Developer", max_length=200, description="Target job role"),
+    resume_file: UploadFile = File(..., description="PDF or DOCX resume"),
+    num_questions: int = Form(5, ge=2, le=12, description="Number of questions to generate"),
+    x_groq_api_key: Optional[str] = Header(None, alias="X-Groq-Api-Key"),
+):
+    """
+    Extracts text from uploaded resume, performs structured AI role-fit analysis,
+    and generates tailored interview questions across HR, Technical, and Behavioral tracks.
+    """
+    MAX_RESUME_BYTES = 10 * 1024 * 1024  # 10MB limit
+    chunk_size = 1024 * 1024
+    total_bytes = 0
+    chunks = []
+    while True:
+        chunk = await resume_file.read(chunk_size)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_RESUME_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Resume file exceeds maximum allowed size of 10MB."
+            )
+        chunks.append(chunk)
+
+    if total_bytes == 0:
+        raise HTTPException(status_code=400, detail="Uploaded resume file is empty.")
+
+    file_bytes = b"".join(chunks)
+
+
+    try:
+        resume_text = extract_resume_text(file_bytes, resume_file.filename or "resume.pdf")
+    except Exception as exc:
+        logger.error("Resume extraction failed: %s", exc)
+        raise HTTPException(status_code=400, detail=f"Failed to extract resume text: {exc}")
+
+    if not resume_text or len(resume_text.strip()) < 10:
+        raise HTTPException(status_code=422, detail="Could not extract readable text from the resume.")
+
+    try:
+        analysis = genai_service.analyze_resume(resume_text, job_role, api_key=x_groq_api_key)
+        questions = genai_service.generate_questions(job_role, analysis, num_questions, api_key=x_groq_api_key)
+    except Exception as exc:
+        logger.error("GenAI interview preparation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"AI generation failed: {exc}")
+
     return {
-        "id": uuid.uuid4(),
-        "user_id": uuid.uuid4(), # Mocked
-        "resume_id": interview.resume_id,
-        "status": "in_progress",
-        "overall_score": None,
-        "technical_score": None,
-        "communication_score": None,
-        "created_at": "2026-08-30T00:00:00Z",
-        "updated_at": "2026-08-30T00:00:00Z"
+        "job_role": job_role,
+        "resume_analysis": analysis,
+        "questions": questions,
+        "extracted_text_preview": resume_text[:300] + "...",
     }
 
-@router.get("/{interview_id}/questions", response_model=List[QuestionResponse])
-async def get_questions(interview_id: uuid.UUID):
-    """Get the list of questions for an interview."""
-    # Placeholder for AI generated questions
-    return [
-        {
-            "id": uuid.uuid4(),
-            "interview_id": interview_id,
-            "question_text": "Can you explain your experience with FastAPI?",
-            "question_type": "technical",
-            "created_at": "2026-08-30T00:00:00Z",
-            "updated_at": "2026-08-30T00:00:00Z"
-        }
-    ]
 
-@router.post("/{interview_id}/questions/{question_id}/answers", response_model=AnswerResponse)
-async def submit_answer(interview_id: uuid.UUID, question_id: uuid.UUID, answer: AnswerCreate):
-    """Submit an answer to a specific question."""
-    # Placeholder implementation
-    return {
-        "id": uuid.uuid4(),
-        "question_id": question_id,
-        "answer_text": answer.answer_text,
-        "audio_storage_path": None,
-        "grammar_score": 85.0,
-        "relevance_score": 90.0,
-        "feedback": "Good answer, but could be more detailed.",
-        "created_at": "2026-08-30T00:00:00Z",
-        "updated_at": "2026-08-30T00:00:00Z"
-    }
+@router.post("/", status_code=status.HTTP_201_CREATED)
+async def create_interview(request: StartInterviewRequest):
+    """Start an interview session initialized with role and questions."""
+    session = interview_session_manager.create_session(
+        job_role=request.job_role,
+        candidate_name=request.candidate_name,
+        resume_id=request.resume_id,
+        resume_analysis=request.resume_analysis,
+        questions=request.questions,
+    )
+    return session
 
-@router.post("/{interview_id}/finish", response_model=InterviewResponse)
-async def finish_interview(interview_id: uuid.UUID):
-    """Mark the interview as completed."""
-    # Placeholder implementation
-    return {
-        "id": interview_id,
-        "user_id": uuid.uuid4(),
-        "resume_id": None,
-        "status": "completed",
-        "overall_score": 87.5,
-        "technical_score": 90.0,
-        "communication_score": 85.0,
-        "created_at": "2026-08-30T00:00:00Z",
-        "updated_at": "2026-08-30T00:00:00Z"
-    }
+
+@router.get("/", status_code=status.HTTP_200_OK)
+async def list_interviews():
+    """List all interview sessions."""
+    return interview_session_manager.list_sessions()
+
+
+@router.get("/{interview_id}", status_code=status.HTTP_200_OK)
+async def get_interview(interview_id: str):
+    """Get status and details of an interview session."""
+    session = interview_session_manager.get_session(interview_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    return session
+
+
+@router.get("/{interview_id}/questions", status_code=status.HTTP_200_OK)
+async def get_interview_questions(interview_id: str):
+    """Retrieve questions assigned to this interview session."""
+    session = interview_session_manager.get_session(interview_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+    return session.get("questions", [])
+
+
+@router.post("/{interview_id}/questions/{question_id}/answers", status_code=status.HTTP_200_OK)
+async def submit_answer(
+    interview_id: str,
+    question_id: str,
+    payload: SubmitAnswerRequest,
+    x_groq_api_key: Optional[str] = Header(None, alias="X-Groq-Api-Key"),
+):
+    """
+    Submit a candidate's answer for evaluation.
+    Evaluates relevance, technical accuracy, communication clarity, and returns an adaptive follow-up.
+    """
+    if not payload.answer_text.strip():
+        raise HTTPException(status_code=400, detail="Answer text cannot be empty.")
+
+    try:
+        result = interview_session_manager.submit_answer(
+            session_id=interview_id,
+            question_id=question_id,
+            candidate_answer=payload.answer_text,
+            api_key=x_groq_api_key,
+            audio_path=payload.audio_storage_path,
+            multimodal_data=payload.multimodal_snapshot,
+        )
+        return result
+    except Exception as exc:
+        logger.error("Answer submission failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Answer processing failed: {exc}")
+
+
+@router.post("/{interview_id}/multimodal", status_code=status.HTTP_200_OK)
+async def update_multimodal_telemetry(interview_id: str, telemetry: MultimodalTelemetryRequest):
+    """
+    Ingest visual attention (OpenCV/MediaPipe face mesh) and speech metrics.
+    """
+    updated = interview_session_manager.update_multimodal(interview_id, telemetry.model_dump())
+    return {"status": "ok", "multimodal_telemetry": updated}
+
+
+@router.post("/{interview_id}/finish", status_code=status.HTTP_200_OK)
+async def finish_interview(interview_id: str):
+    """
+    Mark interview completed, aggregate answer scores, and generate hiring recommendation.
+    """
+    try:
+        session = interview_session_manager.finish_session(interview_id)
+        return session
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        logger.error("Failed to finish interview: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Interview finalization failed: {exc}")
+
+
+@router.post("/evaluate-live", status_code=status.HTTP_200_OK)
+async def evaluate_live_answer(
+    payload: LiveEvaluateRequest,
+    x_groq_api_key: Optional[str] = Header(None, alias="X-Groq-Api-Key"),
+):
+    """
+    Instant standalone answer evaluation for practice sessions.
+    """
+    try:
+        evaluation = genai_service.evaluate_answer(
+            question_text=payload.question_text,
+            question_category=payload.question_category,
+            candidate_answer=payload.candidate_answer,
+            job_role=payload.job_role,
+            generate_follow_up=payload.generate_follow_up,
+            api_key=x_groq_api_key,
+        )
+        return evaluation
+    except Exception as exc:
+        logger.error("Live evaluation error: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Evaluation failed: {exc}")

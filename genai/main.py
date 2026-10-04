@@ -10,9 +10,14 @@ Then open http://127.0.0.1:8000/docs to demo via Swagger UI.
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 
-from resume_parser import extract_text_from_resume
-from llm_service import analyze_resume, generate_questions, evaluate_answer
-from schemas import InterviewPrepResult, AnswerEvaluationResult
+try:
+    from resume_parser import extract_text_from_resume
+    from llm_service import analyze_resume, generate_questions, evaluate_answer
+    from schemas import InterviewPrepResult, AnswerEvaluationResult
+except ImportError:
+    from genai.resume_parser import extract_text_from_resume
+    from genai.llm_service import analyze_resume, generate_questions, evaluate_answer
+    from genai.schemas import InterviewPrepResult, AnswerEvaluationResult
 
 app = FastAPI(
     title="Smart Interview Evaluation Platform - AI Interviewer Module",

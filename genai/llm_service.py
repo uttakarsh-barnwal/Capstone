@@ -14,29 +14,46 @@ import os
 from openai import OpenAI
 from dotenv import load_dotenv
 
-from schemas import (
-    ResumeAnalysis,
-    QuestionSet,
-    Question,
-    AnswerEvaluation,
-    FollowUpQuestion,
-    AnswerEvaluationResult,
-)
+try:
+    from schemas import (
+        ResumeAnalysis,
+        QuestionSet,
+        Question,
+        AnswerEvaluation,
+        FollowUpQuestion,
+        AnswerEvaluationResult,
+    )
+except ImportError:
+    from genai.schemas import (
+        ResumeAnalysis,
+        QuestionSet,
+        Question,
+        AnswerEvaluation,
+        FollowUpQuestion,
+        AnswerEvaluationResult,
+    )
 
 load_dotenv()
 
-# Groq uses an OpenAI-compatible API, so we just point the client at
-# Groq's base URL and use a Groq model name. Get a free key at
-# https://console.groq.com/keys
-client = OpenAI(
-    api_key=os.getenv("GROQ_API_KEY"),
-    base_url="https://api.groq.com/openai/v1",
-)
-MODEL_NAME = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+MODEL_NAME = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+
+
+def get_client() -> OpenAI:
+    """Return an OpenAI client configured for Groq. Uses dummy key if not set so import never crashes."""
+    api_key = os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY") or "gsk_placeholder_not_set"
+    return OpenAI(
+        api_key=api_key,
+        base_url="https://api.groq.com/openai/v1",
+    )
 
 
 def _call_llm_json(system_prompt: str, user_prompt: str) -> dict:
     """Call the LLM and force a JSON response. Raises on malformed output."""
+    api_key = os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("GROQ_API_KEY environment variable is not set. Please set it in your .env file.")
+
+    client = get_client()
     response = client.chat.completions.create(
         model=MODEL_NAME,
         messages=[

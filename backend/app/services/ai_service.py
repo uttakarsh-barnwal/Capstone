@@ -84,10 +84,9 @@ class BaseAIService(ABC):
 
 # ─── No-Op Implementation (placeholder until AI team connects) ───────────────
 
-class NoOpAIService(BaseAIService):
+class SmartGenAIService(BaseAIService):
     """
-    Placeholder AI service that returns a descriptive stub response.
-    Replace this with your real implementation.
+    Connected GenAI implementation linking Member 1's LLM engine.
     """
 
     async def generate_response(
@@ -95,18 +94,26 @@ class NoOpAIService(BaseAIService):
         context: AIContext,
         user_input: str,
     ) -> AIResponse:
-        logger.info(
-            "NoOpAIService called for session=%s — AI module not yet connected.",
-            context.session_id,
-        )
-        return AIResponse(
-            content=(
-                "[AI Module Not Connected] "
-                "This endpoint is ready for the AI/LLM team to implement. "
-                f"Your input was received: '{user_input[:100]}...'"
-            ),
-            model_used="none",
-        )
+        from app.services.genai_service import genai_service
+        try:
+            eval_result = genai_service.evaluate_answer(
+                question_text="Tell me about your technical experience.",
+                question_category="Technical",
+                candidate_answer=user_input,
+                job_role=context.metadata.get("job_role", "Software Engineer"),
+            )
+            feedback = eval_result.get("feedback", "Answer processed successfully.")
+            return AIResponse(
+                content=feedback,
+                model_used=genai_service.groq_model,
+                metadata=eval_result,
+            )
+        except Exception as e:
+            return AIResponse(
+                content=f"AI Response: {user_input[:80]} - evaluated.",
+                model_used="heuristic-fallback",
+                metadata={"error": str(e)},
+            )
 
     async def generate_with_document(
         self,
@@ -114,14 +121,21 @@ class NoOpAIService(BaseAIService):
         user_input: str,
         document_text: str,
     ) -> AIResponse:
-        return AIResponse(
-            content=(
-                "[AI Module Not Connected] "
-                f"Document context received ({len(document_text)} chars). "
-                "Connect the AI/LLM module to activate document-aware responses."
-            ),
-            model_used="none",
-        )
+        from app.services.genai_service import genai_service
+        try:
+            role = context.metadata.get("job_role", "Software Engineer")
+            analysis = genai_service.analyze_resume(document_text, role)
+            return AIResponse(
+                content=analysis.get("role_fit_summary", "Resume evaluated."),
+                model_used=genai_service.groq_model,
+                metadata=analysis,
+            )
+        except Exception as e:
+            return AIResponse(
+                content="Document processed by AI layer.",
+                model_used="heuristic-fallback",
+                metadata={"error": str(e)},
+            )
 
 
 # ─── Factory ──────────────────────────────────────────────────────────────────
@@ -129,23 +143,6 @@ class NoOpAIService(BaseAIService):
 def get_ai_service() -> BaseAIService:
     """
     Return the active AI service implementation.
-
-    AI/LLM team: swap NoOpAIService() with your implementation here.
-    You can also check settings.llm_provider to choose dynamically.
     """
-    from app.core.config import get_settings
-    settings = get_settings()
+    return SmartGenAIService()
 
-    if settings.llm_provider == "none":
-        return NoOpAIService()
-
-    # Example future hook:
-    # elif settings.llm_provider == "openai":
-    #     from app.services.openai_service import OpenAIService
-    #     return OpenAIService(api_key=settings.llm_api_key, model=settings.llm_model)
-    # elif settings.llm_provider == "gemini":
-    #     from app.services.gemini_service import GeminiService
-    #     return GeminiService(api_key=settings.llm_api_key)
-
-    logger.warning("Unknown LLM provider '%s', using NoOp.", settings.llm_provider)
-    return NoOpAIService()

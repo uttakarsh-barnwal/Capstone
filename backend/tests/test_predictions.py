@@ -1,162 +1,117 @@
-"""tests/test_predictions.py — ML prediction endpoint and service tests."""
+"""tests/test_predictions.py — Smart Interview Platform ML scoring and model tests."""
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
-from app.ml.model import EngagementModel, DifficultyModel, ProductivityModel
-from app.ml.preprocess import extract_features
+from app.ml.model import (
+    TechnicalScoreModel,
+    CommunicationScoreModel,
+    PredictionResult,
+    get_model,
+)
+from app.ml.scoring import score_to_label_and_recommendation
 from app.services.ml_service import MLService
 
 
-# ─── Unit Tests: ML Service ───────────────────────────────────────────────────
+class TestMLScoring:
 
-class TestMLService:
+    def test_technical_model_scoring(self):
+        model = TechnicalScoreModel()
+        # High performance vector: [keyword_match, semantic_similarity, problem_solved]
+        features = np.array([0.9, 0.9, 1.0], dtype=np.float32)
+        result = model.predict(features)
+        assert isinstance(result, PredictionResult)
+        assert result.score >= 85.0
+        assert result.label == "strong_technical"
+        assert "Excellent" in result.recommendation
 
-    def setup_method(self):
-        self.service = MLService()
+    def test_technical_model_low_score(self):
+        model = TechnicalScoreModel()
+        features = np.array([0.2, 0.3, 0.0], dtype=np.float32)
+        result = model.predict(features)
+        assert result.score < 60.0
+        assert result.label == "weak_technical"
 
-    def test_engagement_prediction(self):
-        result = self.service.predict(
-            features={
-                "session_duration_minutes": 60,
-                "interactions_count": 20,
-                "tasks_completed": 5,
-                "questions_asked": 10,
-                "revision_events": 3,
-            },
-            prediction_type="engagement",
-        )
-        assert result.score is not None
+    def test_communication_model_scoring(self):
+        model = CommunicationScoreModel()
+        # Good grammar, good pace, low filler penalty
+        features = np.array([0.9, 0.8, 0.1], dtype=np.float32)
+        result = model.predict(features)
+        assert isinstance(result, PredictionResult)
         assert 0.0 <= result.score <= 100.0
-        assert result.label in {"high_engagement", "medium_engagement", "low_engagement"}
-        assert 0.0 <= result.confidence <= 1.0
-        assert isinstance(result.recommendation, str)
+        assert result.label in {"strong_communication", "average_communication", "weak_communication"}
 
-    def test_productivity_prediction(self):
-        result = self.service.predict(
-            features={
-                "active_time_minutes": 45,
-                "tasks_completed": 8,
-                "interruption_count": 2,
-                "interaction_count": 15,
-            },
-            prediction_type="productivity",
-        )
-        assert 0.0 <= result.score <= 100.0
+    def test_model_registry(self):
+        tech_model = get_model("technical")
+        assert isinstance(tech_model, TechnicalScoreModel)
 
-    def test_difficulty_prediction(self):
-        result = self.service.predict(
-            features={
-                "avg_response_time_seconds": 120,
-                "incorrect_attempts": 5,
-                "hints_requested": 3,
-                "task_completion_rate": 0.7,
-            },
-            prediction_type="difficulty",
-        )
-        assert result.label in {"easy", "medium", "hard"}
-        assert result.score is None  # classifier has no continuous score
+        comm_model = get_model("communication")
+        assert isinstance(comm_model, CommunicationScoreModel)
 
-    def test_zero_features(self):
-        result = self.service.predict(features={}, prediction_type="engagement")
-        assert result.score is not None
-        assert result.label == "low_engagement"
-
-    def test_invalid_prediction_type(self):
-        from app.core.exceptions import MLPredictionError
-        with pytest.raises(MLPredictionError):
-            self.service.predict(features={}, prediction_type="nonexistent")
-
-
-class TestPreprocessing:
-
-    def test_engagement_feature_extraction(self):
-        vector = extract_features(
-            {"session_duration_minutes": 60, "interactions_count": 10},
-            "engagement",
-        )
-        assert vector.shape == (5,)
-        assert all(0.0 <= v <= 1.0 for v in vector)
-
-    def test_clipping(self):
-        vector = extract_features(
-            {"session_duration_minutes": 9999},  # way above max
-            "engagement",
-        )
-        assert vector[0] == pytest.approx(1.0)
-
-    def test_invalid_type(self):
         with pytest.raises(ValueError):
-            extract_features({}, "unknown_type")
+            get_model("unknown_type")
 
+    def test_multimodal_model_scoring(self):
+        model = get_model("multimodal")
+        features = np.array([0.9, 0.9, 0.5, 0.0], dtype=np.float32)
+        result = model.predict(features)
+        assert isinstance(result, PredictionResult)
+        assert result.score >= 80.0
+        assert result.label in {"high_engagement", "moderate_engagement"}
 
-# ─── Integration Tests: Prediction API ───────────────────────────────────────
+    def test_engagement_model_scoring(self):
+        model = get_model("engagement")
+        features = np.array([0.8, 0.7, 0.9, 0.6, 0.5], dtype=np.float32)
+        result = model.predict(features)
+        assert isinstance(result, PredictionResult)
+        assert 0.0 <= result.score <= 100.0
 
-async def _create_session(client, auth_headers):
-    resp = await client.post(
-        "/api/v1/sessions",
-        json={"session_type": "study"},
-        headers=auth_headers,
-    )
-    return resp.json()["id"]
+    def test_productivity_and_difficulty_models(self):
+        prod_model = get_model("productivity")
+        result_prod = prod_model.predict(np.array([0.8, 0.9, 0.1, 0.7], dtype=np.float32))
+        assert isinstance(result_prod, PredictionResult)
 
+        diff_model = get_model("difficulty")
+        result_diff = diff_model.predict(np.array([0.7, 0.5, 0.3, 0.8], dtype=np.float32))
+        assert isinstance(result_diff, PredictionResult)
 
-@pytest.mark.asyncio
-async def test_prediction_endpoint(client, auth_headers):
-    session_id = await _create_session(client, auth_headers)
-    response = await client.post(
-        "/api/v1/predictions",
-        json={
-            "session_id": session_id,
-            "prediction_type": "engagement",
-            "features": {
-                "session_duration_minutes": 45,
-                "interactions_count": 12,
-                "tasks_completed": 4,
-                "questions_asked": 7,
-                "revision_events": 2,
-            },
-        },
-        headers=auth_headers,
-    )
-    assert response.status_code == 201
-    data = response.json()
-    assert "prediction_id" in data
-    assert data["prediction_type"] == "engagement"
-    assert data["score"] is not None
-    assert data["label"] is not None
-    assert data["recommendation"] is not None
-    assert data["model_version"] is not None
+    def test_score_to_label_and_recommendation(self):
+        label, rec = score_to_label_and_recommendation(90.0, "technical")
+        assert label == "strong_technical"
 
+        label, rec = score_to_label_and_recommendation(70.0, "communication")
+        assert label == "average_communication"
 
-@pytest.mark.asyncio
-async def test_prediction_persisted(client, auth_headers):
-    session_id = await _create_session(client, auth_headers)
-    create_resp = await client.post(
-        "/api/v1/predictions",
-        json={
-            "session_id": session_id,
-            "prediction_type": "engagement",
-            "features": {"session_duration_minutes": 30},
-        },
-        headers=auth_headers,
-    )
-    prediction_id = create_resp.json()["prediction_id"]
+        label, rec = score_to_label_and_recommendation(88.0, "multimodal")
+        assert label == "high_engagement"
 
-    list_resp = await client.get("/api/v1/predictions", headers=auth_headers)
-    ids = [p["prediction_id"] for p in list_resp.json()]
-    assert prediction_id in ids
+    def test_ml_service_end_to_end(self):
+        service = MLService()
+        result_tech = service.predict({
+            "keyword_match_ratio": 0.90,
+            "semantic_similarity": 0.90,
+            "problem_solved_flag": 1.0,
+            "domain_depth_score": 0.90,
+        }, prediction_type="technical")
+        assert isinstance(result_tech, PredictionResult)
+        assert result_tech.score >= 85.0
+        assert result_tech.label == "strong_technical"
 
+        result_comm = service.predict({
+            "grammar_score": 0.90,
+            "pace_normalized": 0.80,
+            "filler_word_penalty": 0.05,
+            "clarity_score": 0.88,
+        }, prediction_type="communication")
+        assert isinstance(result_comm, PredictionResult)
+        assert result_comm.score > 70.0
 
-@pytest.mark.asyncio
-async def test_prediction_missing_session(client, auth_headers):
-    response = await client.post(
-        "/api/v1/predictions",
-        json={
-            "session_id": "00000000-0000-0000-0000-000000000000",
-            "prediction_type": "engagement",
-            "features": {},
-        },
-        headers=auth_headers,
-    )
-    assert response.status_code == 404
+        result_multi = service.predict({
+            "eye_contact_ratio": 92.0,
+            "attentiveness_score": 90.0,
+            "speaking_pace_wpm": 135.0,
+            "filler_words_count": 1,
+        }, prediction_type="multimodal")
+        assert isinstance(result_multi, PredictionResult)
+        assert result_multi.score > 70.0

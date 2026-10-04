@@ -1,24 +1,31 @@
 """
 app/api/routes/evaluation.py
 ────────────────────────────
-API routes for fetching interview evaluations and analytics.
+Strengthened API routes for interview evaluations and comprehensive analytics.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
-import uuid
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict
+
+from fastapi import APIRouter, HTTPException, status
+
+from app.services.interview_service import interview_session_manager
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/evaluation", tags=["Evaluation"])
 
-@router.get("/{interview_id}")
-async def get_evaluation(interview_id: uuid.UUID):
-    """Get the full evaluation report for a completed interview."""
-    # Placeholder implementation
-    return {
-        "interview_id": interview_id,
-        "overall_score": 87.5,
-        "feedback": "Strong technical skills, good communication. Maintain better eye contact.",
-        "detailed_scores": {
-            "technical": 90.0,
-            "communication": 85.0,
-            "behavioral": 80.0
-        }
-    }
+
+@router.get("/{interview_id}", status_code=status.HTTP_200_OK)
+async def get_evaluation(interview_id: str) -> Dict[str, Any]:
+    """
+    Get full evaluation report for an interview session,
+    including detailed technical, communication, behavioral, and computer-vision multimodal metrics.
+    """
+    try:
+        report = interview_session_manager.get_evaluation(interview_id)
+        return report
+    except Exception as exc:
+        logger.error("Failed to generate evaluation report: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Evaluation retrieval failed: {exc}")

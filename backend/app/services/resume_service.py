@@ -53,34 +53,50 @@ class ResumeService:
         mime_type = self._validate_file(file)
         upload_dir = self._get_upload_dir(user_id)
 
+        safe_filename = Path(file.filename or "resume.pdf").name
+        suffix = Path(safe_filename).suffix.lower()
+        if suffix.lstrip(".") not in settings.allowed_extensions_set:
+            raise FileUploadError(f"File type '{suffix}' is not allowed.")
+
         file_id = uuid.uuid4()
-        suffix = Path(file.filename).suffix
         storage_filename = f"{file_id}{suffix}"
         storage_path = upload_dir / storage_filename
 
-        content = await file.read()
-        if len(content) > settings.max_upload_size_bytes:
-            raise FileUploadError(
-                f"File exceeds maximum size of {settings.max_upload_size_mb} MB."
-            )
-        if len(content) == 0:
+        # Stream-read in chunks to prevent Out-Of-Memory (OOM) Denial of Service attacks
+        chunk_size = 1024 * 1024  # 1MB chunks
+        total_bytes = 0
+        chunks = []
+        while True:
+            chunk = await file.read(chunk_size)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > settings.max_upload_size_bytes:
+                raise FileUploadError(
+                    f"File exceeds maximum allowed size of {settings.max_upload_size_mb} MB."
+                )
+            chunks.append(chunk)
+
+        if total_bytes == 0:
             raise FileUploadError("Uploaded file is empty.")
 
+        content = b"".join(chunks)
         storage_path.write_bytes(content)
 
         relative_path = str(Path(str(user_id)) / storage_filename)
         resume = Resume(
             id=file_id,
             user_id=user_id,
-            original_filename=file.filename,
+            original_filename=safe_filename,
             storage_path=relative_path,
             mime_type=mime_type,
-            file_size_bytes=len(content),
+            file_size_bytes=total_bytes,
         )
         db.add(resume)
         await db.flush()
         await db.refresh(resume)
         return resume
+
 
     async def get_by_id(
         self,

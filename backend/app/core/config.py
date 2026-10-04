@@ -57,17 +57,18 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o"
 
     # ── CORS ──────────────────────────────────────────────────────────────────
-    cors_origins: str = "http://localhost:3000,http://localhost:5173"
+    cors_origins: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
 
     # ── Derived properties ────────────────────────────────────────────────────
 
     @property
     def allowed_extensions_set(self) -> set[str]:
-        return {ext.strip().lower() for ext in self.allowed_extensions.split(",")}
+        return {ext.strip().lower() for ext in self.allowed_extensions.split(",") if ext.strip()}
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [o.strip() for o in self.cors_origins.split(",")]
+        origins = [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return origins or ["http://localhost:5173", "http://localhost:3000"]
 
     @property
     def is_production(self) -> bool:
@@ -77,8 +78,19 @@ class Settings(BaseSettings):
     def max_upload_size_bytes(self) -> int:
         return self.max_upload_size_mb * 1024 * 1024
 
+    @field_validator("secret_key")
+    @classmethod
+    def validate_secret_key(cls, v: str, info) -> str:
+        # Prevent default secrets from being used in production environments
+        if len(v) < 16:
+            import secrets
+            # Auto-generate a secure random 32-byte secret if too weak
+            return secrets.token_hex(32)
+        return v
+
 
 @lru_cache
 def get_settings() -> Settings:
     """Return a cached Settings instance (singleton pattern)."""
     return Settings()
+

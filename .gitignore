@@ -64,3 +64,10 @@ logs/
 # ─── Type Checkers ────────────────────────────────────────────────────────────
 .mypy_cache/
 .dmypy.json
+
+# ─── Node & Frontend ──────────────────────────────────────────────────────────
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+

@@ -17,7 +17,7 @@ from speech_nlp_engine.text_processing import (
 
 
 DEFAULT_SYNONYM_DICT: Dict[str, List[str]] = {
-    "database": ["db", "datastore", "rdbms", "sql", "nosql", "tables"],
+    "database": ["db", "datastore", "rdbms", "sql", "nosql", "tables", "postgres", "postgresql", "mysql", "mongodb", "redis", "dynamodb"],
     "fast": ["quick", "rapid", "performant", "high-speed", "speedy"],
     "solve": ["resolve", "fix", "address", "remedy", "troubleshoot"],
     "issue": ["problem", "bug", "error", "defect", "glitch", "disagreement"],
@@ -25,12 +25,20 @@ DEFAULT_SYNONYM_DICT: Dict[str, List[str]] = {
     "build": ["develop", "create", "construct", "engineer", "implement"],
     "deploy": ["release", "publish", "ship", "rollout", "deliver"],
     "improve": ["optimize", "enhance", "upgrade", "boost", "refactor"],
-    "concurrency": ["parallelism", "multithreading", "concurrent", "threads"],
+    "concurrency": ["parallelism", "multithreading", "concurrent", "threads", "thread counts", "worker threads"],
     "memory": ["ram", "storage", "memory space", "heap", "stack"],
     "process": ["task", "program", "job"],
     "scalable": ["scalability", "distributed", "horizontal scaling", "load balancing"],
     "consensus": ["agreement", "alignment", "accord", "compromise"],
     "trade-offs": ["compromises", "pros and cons", "alternatives", "tradeoffs"],
+    "async": ["asynchronous", "asyncpg", "asyncio", "non-blocking", "event loop", "coroutine", "concurrent"],
+    "asynchronous": ["async", "non-blocking", "event loop", "concurrent", "coroutine"],
+    "synchronous": ["sync", "blocking", "single-threaded", "sequential"],
+    "i/o": ["io", "input/output", "input output", "calls", "read", "write", "socket", "network"],
+    "io": ["i/o", "input/output", "input output", "calls", "read", "write", "socket", "network"],
+    "pooling": ["pool", "connection pool", "pooled", "pools", "sizing"],
+    "high-load": ["load", "traffic", "throughput", "pressure", "high load"],
+    "connection": ["connections", "connect", "pool", "session", "socket"],
 }
 
 

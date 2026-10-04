@@ -29,7 +29,20 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 # ─── Feature Definitions ──────────────────────────────────────────────────────
-# Each feature definition: (name, default_value, min_clip, max_clip)
+TECHNICAL_FEATURES: List[Tuple[str, float, float, float]] = [
+    ("keyword_match_ratio", 0.5, 0.0, 1.0),
+    ("semantic_similarity", 0.5, 0.0, 1.0),
+    ("problem_solved_flag", 1.0, 0.0, 1.0),
+    ("domain_depth_score", 0.5, 0.0, 1.0),
+]
+
+COMMUNICATION_FEATURES: List[Tuple[str, float, float, float]] = [
+    ("grammar_score", 0.8, 0.0, 1.0),
+    ("pace_normalized", 0.7, 0.0, 1.0),
+    ("filler_word_penalty", 0.1, 0.0, 1.0),
+    ("clarity_score", 0.8, 0.0, 1.0),
+]
+
 ENGAGEMENT_FEATURES: List[Tuple[str, float, float, float]] = [
     ("session_duration_minutes", 0.0, 0.0, 480.0),  # max 8 hours
     ("interactions_count", 0.0, 0.0, 500.0),
@@ -52,11 +65,21 @@ DIFFICULTY_FEATURES: List[Tuple[str, float, float, float]] = [
     ("task_completion_rate", 1.0, 0.0, 1.0),
 ]
 
+MULTIMODAL_FEATURES: List[Tuple[str, float, float, float]] = [
+    ("eye_contact_ratio", 85.0, 0.0, 100.0),
+    ("attentiveness_score", 88.0, 0.0, 100.0),
+    ("speaking_pace_wpm", 130.0, 0.0, 250.0),
+    ("filler_words_count", 0.0, 0.0, 50.0),
+]
+
 FEATURE_MAP: Dict[str, List[Tuple[str, float, float, float]]] = {
+    "technical": TECHNICAL_FEATURES,
+    "communication": COMMUNICATION_FEATURES,
     "engagement": ENGAGEMENT_FEATURES,
     "productivity": PRODUCTIVITY_FEATURES,
     "difficulty": DIFFICULTY_FEATURES,
-    "recommendation": ENGAGEMENT_FEATURES,  # reuse engagement features for now
+    "multimodal": MULTIMODAL_FEATURES,
+    "recommendation": ENGAGEMENT_FEATURES,  # reuse engagement features for baseline
 }
 
 

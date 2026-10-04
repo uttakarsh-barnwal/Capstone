@@ -76,17 +76,32 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # ── Security Headers Middleware ──────────────────────────────────────────
+    @app.middleware("http")
+    async def add_security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if settings.is_production:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
+
     # ── CORS ─────────────────────────────────────────────────────────────────
+    cors_origins = settings.cors_origins_list
+    allow_credentials = "*" not in cors_origins  # Prevent wildcard credential leakage
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins_list,
-        allow_credentials=True,
-        allow_methods=["*"],
+        allow_origins=cors_origins,
+        allow_credentials=allow_credentials,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
         allow_headers=["*"],
     )
 
     # ── Exception handlers ────────────────────────────────────────────────────
     register_exception_handlers(app)
+
 
     # ── Routers ───────────────────────────────────────────────────────────────
     API_PREFIX = "/api/v1"
@@ -99,6 +114,12 @@ def create_app() -> FastAPI:
     from app.api.routes import interviews, evaluation
     app.include_router(interviews.router, prefix=API_PREFIX)
     app.include_router(evaluation.router, prefix=API_PREFIX)
+
+    # ── Mount Frontend (if built) ─────────────────────────────────────────────
+    from fastapi.staticfiles import StaticFiles
+    frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+    if frontend_dist.exists():
+        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
 
     return app
 
