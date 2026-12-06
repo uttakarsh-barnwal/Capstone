@@ -249,7 +249,8 @@ The base backend (`requirements.txt`) boots and runs all core routes without ML/
 pip install -r requirements.txt -r requirements-ml.txt
 ```
 
-### 2. Install FFmpeg (required for browser `.webm`/`.m4a` audio)
+### 2. FFmpeg (fallback only)
+`faster-whisper` uses PyAV (`av`) to decode browser-recorded `.webm` (Opus) audio directly in-process **without** requiring `ffmpeg` on `PATH`. Installing `ffmpeg` is only needed as a fallback if direct PyAV decoding fails for an unusual container:
 * **Ubuntu / Debian:**
   ```bash
   sudo apt update && sudo apt install -y ffmpeg
@@ -267,15 +268,22 @@ pip install -r requirements.txt -r requirements-ml.txt
 ### 3. Whisper Environment Variables
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `WHISPER_PRELOAD` | `true` | Warm up the Whisper model in a non-blocking background daemon thread at app startup when `faster-whisper` is installed (`"false"` to disable). |
 | `WHISPER_MODEL` (or `WHISPER_MODEL_SIZE`) | `base` | Model size (`tiny`, `base`, `small`, `medium`, `large-v3`). Larger models improve accuracy at the cost of RAM/CPU latency. |
 | `WHISPER_DEVICE` | `cpu` | Inference device (`cpu` or `cuda`). |
 | `WHISPER_COMPUTE_TYPE` | `int8` | Quantization type (`int8`, `float16`, `float32`). `int8` is fastest on CPU. |
 | `WHISPER_LANGUAGE` | `en` | Expected language code (e.g. `en`). |
 
-### 4. Latency & Graceful Fallbacks
-* **First-request latency:** The Whisper model is loaded lazily on the first audio transcription request (never at app startup). The first call downloads and caches the model weights locally; subsequent requests reuse the cached singleton.
-* **Missing `faster-whisper` or `ffmpeg`:** The backend boots normally, `GET /api/v1/interviews/capabilities` reports `"speech_transcription": false`, `POST .../answers/audio` returns `503 Service Unavailable`, and the frontend silently falls back to browser `SpeechRecognition` + the text `answers` endpoint.
+### 4. Latency, Readiness & Graceful Fallbacks
+* **Warmup & readiness:** When `WHISPER_PRELOAD=true`, startup spawns a daemon thread to download/load the model without blocking app boot. `GET /api/v1/interviews/capabilities` reports `"speech_transcription"` and `"speech_model_ready"`. While `speech_model_ready` is `false`, the frontend uses browser speech text and polls `/capabilities` every 10s (up to 12 times) until ready.
+* **Missing `faster-whisper`:** The backend boots normally, `GET /api/v1/interviews/capabilities` reports `"speech_transcription": false`, `POST .../answers/audio` returns `503 Service Unavailable`, and the frontend silently falls back to browser `SpeechRecognition` + the text `answers` endpoint.
 * **Missing `mediapipe` / `opencv`:** `GET /api/v1/interviews/capabilities` reports `"cv_frame_analysis": false`, `POST .../multimodal/frame` returns `503`, and the frontend falls back to browser canvas heuristics.
+
+### 5. Running the Real-Audio Integration Test
+`tests/test_speech_integration.py` skips automatically unless `faster-whisper` is installed and `SPEECH_TEST_AUDIO` points to a real speech sample:
+```bash
+SPEECH_TEST_AUDIO=/path/to/sample.wav pytest tests/test_speech_integration.py
+```
 
 ---
 

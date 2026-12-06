@@ -171,24 +171,33 @@ class InterviewSessionManager:
         if multimodal_data:
             self.update_multimodal(session_id, multimodal_data)
 
-        if speech_metrics is not None:
-            metrics_list = [
-                a["speech_metrics"]
-                for a in session["answers"].values()
-                if a.get("speech_metrics")
-            ]
-            if metrics_list:
-                mean_wpm = sum(float(m.get("words_per_minute", 0.0)) for m in metrics_list) / len(metrics_list)
-                total_fillers = sum(int(m.get("filler_word_count", 0)) for m in metrics_list)
-                mean_delivery = sum(float(m.get("speech_delivery_score", 0.0)) for m in metrics_list) / len(metrics_list)
-                self.update_multimodal(
-                    session_id,
-                    {
-                        "speaking_pace_wpm": round(mean_wpm, 1),
-                        "filler_words_count": int(total_fillers),
-                        "speech_delivery_score": round(mean_delivery, 1),
-                    },
-                )
+        metrics_list = [
+            a["speech_metrics"]
+            for a in session["answers"].values()
+            if a.get("speech_metrics")
+        ]
+        if metrics_list:
+            mean_wpm = sum(float(m.get("words_per_minute", 0.0)) for m in metrics_list) / len(metrics_list)
+            total_fillers = sum(int(m.get("filler_word_count", 0)) for m in metrics_list)
+            mean_delivery = sum(float(m.get("speech_delivery_score", 0.0)) for m in metrics_list) / len(metrics_list)
+            self.update_multimodal(
+                session_id,
+                {
+                    "speaking_pace_wpm": round(mean_wpm, 1),
+                    "filler_words_count": int(total_fillers),
+                    "speech_delivery_score": round(mean_delivery, 1),
+                },
+            )
+        elif speech_metrics is None and session["multimodal_telemetry"].get("speech_delivery_score") is not None:
+            # An audio answer was overwritten by a text answer leaving zero audio answers
+            self.update_multimodal(
+                session_id,
+                {
+                    "speaking_pace_wpm": 140.0,
+                    "filler_words_count": 0,
+                    "speech_delivery_score": None,
+                },
+            )
 
         return answer_record
 

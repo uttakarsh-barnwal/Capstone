@@ -46,6 +46,10 @@ async def lifespan(app: FastAPI):
     upload_dir.mkdir(parents=True, exist_ok=True)
     logger.info("Upload directory: %s", upload_dir.resolve())
 
+    # Warm up Whisper model in background daemon thread (if enabled & installed)
+    from app.services import speech_service
+    speech_service.preload_model_async()
+
     yield
 
     # Shutdown

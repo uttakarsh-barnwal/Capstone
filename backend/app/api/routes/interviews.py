@@ -151,6 +151,7 @@ async def get_capabilities():
     return {
         "cv_frame_analysis": cv_service.is_available(),
         "speech_transcription": speech_service.is_available(),
+        "speech_model_ready": speech_service.is_model_ready(),
     }
 
 

@@ -121,7 +121,70 @@ async def test_capabilities_includes_speech_transcription(client):
     assert resp.status_code == 200
     data = resp.json()
     assert "speech_transcription" in data
+    assert "speech_model_ready" in data
     assert isinstance(data["speech_transcription"], bool)
+    assert isinstance(data["speech_model_ready"], bool)
+
+
+async def test_audio_then_text_same_question_is_idempotent(client):
+    create_resp = await client.post(
+        "/api/v1/interviews/",
+        json={"job_role": "Backend Engineer", "candidate_name": "Test"},
+    )
+    sid = create_resp.json()["id"]
+    qid = create_resp.json()["questions"][0]["id"]
+
+    mock_speech = {
+        "transcript": "Async SQLAlchemy keeps connections non-blocking.",
+        "language": "en",
+        "duration_seconds": 3.0,
+        "speech_metrics": {
+            "words_per_minute": 132.0,
+            "pace_label": "Optimal",
+            "pause_count": 0,
+            "long_pauses_count": 0,
+            "total_pause_duration": 0.0,
+            "filler_word_count": 3,
+            "filler_words_found": {"um": 3},
+            "speech_delivery_score": 88.0,
+            "answer_duration_label": "Short",
+            "feedback": "Good.",
+        },
+    }
+
+    with (
+        patch.object(speech_service, "is_available", return_value=True),
+        patch.object(speech_service, "process_audio", return_value=mock_speech),
+    ):
+        resp_audio = await client.post(
+            f"/api/v1/interviews/{sid}/questions/{qid}/answers/audio",
+            files={"audio": ("a.webm", b"webm", "audio/webm")},
+        )
+    assert resp_audio.status_code == 200
+    assert interview_session_manager.get_session(sid)["multimodal_telemetry"]["filler_words_count"] == 3
+
+    # Overwrite the SAME question with a text fallback answer
+    resp_text = await client.post(
+        f"/api/v1/interviews/{sid}/questions/{qid}/answers",
+        json={"answer_text": "Replaced with text fallback answer."},
+    )
+    assert resp_text.status_code == 200
+    telemetry = interview_session_manager.get_session(sid)["multimodal_telemetry"]
+    assert telemetry["filler_words_count"] == 0
+    assert telemetry["speech_delivery_score"] is None
+
+
+def test_get_services_setup_failure_maps_to_model_load_error():
+    with (
+        patch.object(speech_service, "_transcription_service", None),
+        patch.object(speech_service, "_text_service", None),
+        patch.object(speech_service, "_metrics_service", None),
+        patch.object(speech_service, "_NLP_SPEECH_IMPORTED", True),
+        patch.object(speech_service, "_EngineConfig", side_effect=RuntimeError("bad config")),
+    ):
+        with pytest.raises(SpeechServiceError) as exc_info:
+            speech_service._get_services()
+        assert exc_info.value.code == "model_load_error"
 
 
 async def test_audio_answer_endpoint_success_and_telemetry_update(client):

@@ -100,6 +100,7 @@ export default function InterviewArena({
   const [serverSpeech, setServerSpeech] = useState(false);
   const [hasRecordedAudio, setHasRecordedAudio] = useState(false);
   const [speechSourceLabel, setSpeechSourceLabel] = useState(null);
+  const [audioUploadError, setAudioUploadError] = useState(null);
 
   const videoRef = useRef(null);
   const calibrationVideoRef = useRef(null);
@@ -109,8 +110,10 @@ export default function InterviewArena({
   const serverCvEverActiveRef = useRef(false);
   const serverSpeechEverActiveRef = useRef(false);
   const mediaRecorderRef = useRef(null);
+  const mediaRecorderStopPromiseRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recordedMimeTypeRef = useRef('audio/webm');
+  const failedAudioBlobRef = useRef(null);
   const activeStreamRef = useRef(null);
   const recognitionRef = useRef(null);
   const isRecordingRef = useRef(false);
@@ -415,27 +418,60 @@ export default function InterviewArena({
       return;
     }
     let cancelled = false;
-    api.getCapabilities().then((caps) => {
-      if (!cancelled) {
-        setServerCv(caps?.cv_frame_analysis === true);
-        setServerSpeech(caps?.speech_transcription === true);
+    let pollTimer = null;
+    let pollCount = 0;
+    const MAX_POLLS = 12;
+
+    const checkCaps = async () => {
+      const caps = await api.getCapabilities();
+      if (cancelled) return;
+      setServerCv(caps?.cv_frame_analysis === true);
+      const speechAvailable = caps?.speech_transcription === true;
+      const speechReady = caps?.speech_model_ready === true;
+      setServerSpeech(speechAvailable && speechReady);
+
+      if (speechAvailable && !speechReady && !pollTimer) {
+        pollTimer = setInterval(async () => {
+          pollCount += 1;
+          if (cancelled || pollCount > MAX_POLLS) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            return;
+          }
+          const nextCaps = await api.getCapabilities();
+          if (cancelled) return;
+          if (nextCaps?.speech_model_ready === true) {
+            setServerSpeech(nextCaps?.speech_transcription === true);
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+        }, 10000);
       }
-    });
+    };
+
+    checkCaps();
     return () => {
       cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
     };
   }, [session?.id]);
 
   // Clear recorded audio chunks on question change or unmount
   useEffect(() => {
     audioChunksRef.current = [];
+    failedAudioBlobRef.current = null;
+    mediaRecorderStopPromiseRef.current = null;
     return () => {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
         try {
-          mediaRecorderRef.current.stop();
+          rec.stop();
         } catch {}
       }
+      mediaRecorderRef.current = null;
+      mediaRecorderStopPromiseRef.current = null;
       audioChunksRef.current = [];
+      failedAudioBlobRef.current = null;
     };
   }, [currentIndex, followUpActive]);
 
@@ -753,37 +789,48 @@ export default function InterviewArena({
     };
   }, [inActiveSession, cameraActive, session?.id, serverCv]);
 
-  const stopMediaRecorderAndGetBlob = () => {
-    return new Promise((resolve) => {
-      const recorder = mediaRecorderRef.current;
-      if (!recorder || recorder.state === 'inactive') {
-        if (audioChunksRef.current.length > 0) {
-          resolve(new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current }));
-        } else {
-          resolve(null);
-        }
-        return;
+  const stopMediaRecorderAndGetBlob = async () => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder) {
+      if (audioChunksRef.current.length > 0) {
+        return new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current });
       }
+      return null;
+    }
 
-      const prevOnStop = recorder.onstop;
-      recorder.onstop = (ev) => {
-        if (typeof prevOnStop === 'function') prevOnStop(ev);
-        if (audioChunksRef.current.length > 0) {
-          resolve(new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current }));
-        } else {
-          resolve(null);
+    if (mediaRecorderStopPromiseRef.current) {
+      await mediaRecorderStopPromiseRef.current;
+    } else if (recorder.state !== 'inactive') {
+      const stopPromise = new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(guardTimer);
+          resolve();
+        };
+        const guardTimer = setTimeout(finish, 2000);
+        const prevOnStop = recorder.onstop;
+        recorder.onstop = (ev) => {
+          if (typeof prevOnStop === 'function') prevOnStop(ev);
+          finish();
+        };
+        try {
+          recorder.stop();
+        } catch {
+          finish();
         }
-      };
-      try {
-        recorder.stop();
-      } catch {
-        resolve(
-          audioChunksRef.current.length > 0
-            ? new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current })
-            : null
-        );
-      }
-    });
+      });
+      mediaRecorderStopPromiseRef.current = stopPromise;
+      await stopPromise;
+      mediaRecorderStopPromiseRef.current = null;
+    }
+
+    mediaRecorderRef.current = null;
+    if (audioChunksRef.current.length > 0) {
+      return new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current });
+    }
+    return null;
   };
 
   // Real Web Audio API Frequency Analysis & Continuous Recording in Workbench
@@ -795,9 +842,9 @@ export default function InterviewArena({
       try {
         recognitionRef.current?.stop();
       } catch {}
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
         try {
-          mediaRecorderRef.current.stop();
+          mediaRecorderRef.current.pause();
         } catch {}
       }
     } else {
@@ -806,31 +853,35 @@ export default function InterviewArena({
           isRecordingRef.current = true;
           setIsRecording(true);
           setLiveHeardText('');
+          setAudioUploadError(null);
           timerStartRef.current = Date.now();
 
-          // Start MediaRecorder on audio-only stream without stopping shared tracks
+          // Reuse ONE MediaRecorder per question (resume if paused; create only if none/inactive)
           if (typeof MediaRecorder !== 'undefined' && activeStreamRef.current) {
-            const audioTracks = activeStreamRef.current.getAudioTracks();
-            if (audioTracks.length > 0) {
-              const audioOnlyStream = new MediaStream(audioTracks);
-              const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
-              const chosenType = candidates.find((t) =>
-                typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(t)
-              );
-              audioChunksRef.current = [];
-              setHasRecordedAudio(false);
-              const recorder = chosenType
-                ? new MediaRecorder(audioOnlyStream, { mimeType: chosenType })
-                : new MediaRecorder(audioOnlyStream);
-              recordedMimeTypeRef.current = chosenType || recorder.mimeType || 'audio/webm';
-              recorder.ondataavailable = (event) => {
-                if (event.data && event.data.size > 0) {
-                  audioChunksRef.current.push(event.data);
-                  setHasRecordedAudio(true);
-                }
-              };
-              recorder.start(1000);
-              mediaRecorderRef.current = recorder;
+            const existing = mediaRecorderRef.current;
+            if (existing && existing.state === 'paused') {
+              existing.resume();
+            } else if (!existing || existing.state === 'inactive') {
+              const audioTracks = activeStreamRef.current.getAudioTracks();
+              if (audioTracks.length > 0) {
+                const audioOnlyStream = new MediaStream(audioTracks);
+                const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+                const chosenType = candidates.find((t) =>
+                  typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(t)
+                );
+                const recorder = chosenType
+                  ? new MediaRecorder(audioOnlyStream, { mimeType: chosenType })
+                  : new MediaRecorder(audioOnlyStream);
+                recordedMimeTypeRef.current = chosenType || recorder.mimeType || 'audio/webm';
+                recorder.ondataavailable = (event) => {
+                  if (event.data && event.data.size > 0) {
+                    audioChunksRef.current.push(event.data);
+                    setHasRecordedAudio(true);
+                  }
+                };
+                recorder.start(1000);
+                mediaRecorderRef.current = recorder;
+              }
             }
           }
 
@@ -915,7 +966,8 @@ export default function InterviewArena({
     else requestMediaPermissions();
   };
 
-  const handleSubmitAnswer = async () => {
+  const handleSubmitAnswer = async (retryBlob = null) => {
+    const isRetry = retryBlob instanceof Blob;
     // Stop microphone and flush final MediaRecorder chunk before checking payload
     if (isRecording) {
       isRecordingRef.current = false;
@@ -923,13 +975,14 @@ export default function InterviewArena({
       setLiveHeardText('');
       try { recognitionRef.current?.stop(); } catch {}
     }
-    const recordedBlob = await stopMediaRecorderAndGetBlob();
+    const recordedBlob = isRetry ? retryBlob : await stopMediaRecorderAndGetBlob();
     const hasAudio = Boolean(recordedBlob && recordedBlob.size > 0);
     const hasText = Boolean(candidateAnswer.trim());
 
     if (!hasText && !hasAudio) return;
 
     setIsSubmitting(true);
+    setAudioUploadError(null);
     const q = followUpActive && followUpQuestion ? followUpQuestion : currentQuestion;
     const sid = session?.id || 'temp-session';
     const qId = q.id || `q-${currentIndex}`;
@@ -947,6 +1000,7 @@ export default function InterviewArena({
         );
         if (audioRes.ok && audioRes.data) {
           serverSpeechEverActiveRef.current = true;
+          failedAudioBlobRef.current = null;
           ev = audioRes.data;
           if (audioRes.data.transcript) {
             usedAnswerText = audioRes.data.transcript;
@@ -968,7 +1022,13 @@ export default function InterviewArena({
           !hasText
         ) {
           audioChunksRef.current = [];
+          failedAudioBlobRef.current = null;
           setHasRecordedAudio(false);
+          setIsSubmitting(false);
+          return;
+        } else if (!hasText) {
+          failedAudioBlobRef.current = recordedBlob;
+          setAudioUploadError('Could not process your audio. Retry or type your answer.');
           setIsSubmitting(false);
           return;
         }
@@ -988,6 +1048,7 @@ export default function InterviewArena({
       }
 
       audioChunksRef.current = [];
+      failedAudioBlobRef.current = null;
       setHasRecordedAudio(false);
       setCurrentEvaluation(ev);
 
@@ -1407,6 +1468,20 @@ export default function InterviewArena({
                       )}
                     </div>
                   </div>
+
+                  {audioUploadError && (
+                    <div className="p-3 border border-red-500/50 bg-red-950/30 flex items-center justify-between gap-3 font-mono text-[11px] text-red-300">
+                      <span>{audioUploadError}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleSubmitAnswer(failedAudioBlobRef.current)}
+                        disabled={isSubmitting || !failedAudioBlobRef.current}
+                        className="px-3 py-1 bg-red-500/20 hover:bg-red-500/40 border border-red-400/50 text-red-200 uppercase tracking-wider cursor-pointer disabled:opacity-40"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
 
                 </div>
 
@@ -1936,7 +2011,13 @@ export default function InterviewArena({
                         onClick={() => {
                           setCandidateAnswer('');
                           setLiveHeardText('');
+                          setAudioUploadError(null);
+                          if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+                            try { mediaRecorderRef.current.stop(); } catch {}
+                          }
+                          mediaRecorderRef.current = null;
                           audioChunksRef.current = [];
+                          failedAudioBlobRef.current = null;
                           setHasRecordedAudio(false);
                         }}
                         className="px-4 py-3 border-[2px] border-white/10 hover:border-white/30 text-white/40 font-mono text-[12px] uppercase tracking-wider transition-colors cursor-pointer"
@@ -1953,7 +2034,7 @@ export default function InterviewArena({
 
                     <div className="flex items-center gap-3">
                       <button
-                        onClick={handleSubmitAnswer}
+                        onClick={() => handleSubmitAnswer()}
                         disabled={isSubmitting || (!candidateAnswer.trim() && !hasRecordedAudio)}
                         className="px-8 py-3 bg-white hover:bg-amber-500 text-black font-black font-mono text-[12px] tracking-widest uppercase flex items-center gap-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                       >
@@ -1971,6 +2052,20 @@ export default function InterviewArena({
                       </button>
                     </div>
                   </div>
+
+                  {audioUploadError && (
+                    <div className="p-3 border border-red-500/50 bg-red-950/30 flex items-center justify-between gap-3 font-mono text-[11px] text-red-300">
+                      <span>{audioUploadError}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleSubmitAnswer(failedAudioBlobRef.current)}
+                        disabled={isSubmitting || !failedAudioBlobRef.current}
+                        className="px-3 py-1 bg-red-500/20 hover:bg-red-500/40 border border-red-400/50 text-red-200 uppercase tracking-wider cursor-pointer disabled:opacity-40"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
 
                 </div>
 

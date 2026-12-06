@@ -96,6 +96,7 @@ _init_lock = threading.Lock()
 _transcription_service: Any = None
 _text_service: Any = None
 _metrics_service: Any = None
+_model_ready: bool = False
 
 
 def _get_services():
@@ -109,28 +110,70 @@ def _get_services():
                         "unavailable",
                         "Speech NLP engine is not available.",
                     )
-                config = _EngineConfig()
-                config.validate()
-                _transcription_service = _TranscriptionService(config)
-                _text_service = _TextProcessingService()
-                _metrics_service = _SpeechMetricsService(
-                    long_pause_threshold=config.pause_threshold_seconds
-                )
+                try:
+                    config = _EngineConfig()
+                    config.validate()
+                    _transcription_service = _TranscriptionService(config)
+                    _text_service = _TextProcessingService()
+                    _metrics_service = _SpeechMetricsService(
+                        long_pause_threshold=config.pause_threshold_seconds
+                    )
+                except SpeechServiceError:
+                    raise
+                except Exception as exc:
+                    raise SpeechServiceError(
+                        "model_load_error",
+                        f"Failed to initialize speech services: {exc}",
+                    ) from exc
     return _transcription_service, _text_service, _metrics_service
 
 
 def is_available() -> bool:
     """
-    Return True if speech_nlp_engine, faster_whisper, and ffmpeg are all available.
-    Does NOT load the Whisper model.
+    Return True if speech_nlp_engine and faster_whisper are importable.
+    Does NOT require ffmpeg on PATH (PyAV decodes webm/opus directly; ffmpeg is fallback only)
+    and does NOT load the Whisper model.
     """
     if not _NLP_SPEECH_IMPORTED:
         return False
     if importlib.util.find_spec("faster_whisper") is None:
         return False
-    if shutil.which("ffmpeg") is None:
-        return False
     return True
+
+
+def is_model_ready() -> bool:
+    """Return True if the Whisper model is already loaded in cache (non-blocking)."""
+    if not is_available():
+        return False
+    cache = getattr(_TranscriptionService, "_model_cache", None)
+    return bool(_model_ready or (isinstance(cache, dict) and len(cache) > 0))
+
+
+def preload_model_async() -> None:
+    """
+    Start a non-blocking daemon thread to warm up the Whisper model at startup
+    when WHISPER_PRELOAD is enabled (default 'true') and speech deps are installed.
+    """
+    if not is_available():
+        return
+    preload_flag = os.getenv("WHISPER_PRELOAD", "true").strip().lower()
+    if preload_flag not in {"1", "true", "yes"}:
+        logger.info("WHISPER_PRELOAD is disabled; skipping Whisper warmup.")
+        return
+
+    def _warmup() -> None:
+        global _model_ready
+        try:
+            logger.info("Starting background Whisper model warmup...")
+            transcription_svc, _, _ = _get_services()
+            transcription_svc.get_model()
+            _model_ready = True
+            logger.info("Whisper model warmup complete.")
+        except Exception as exc:
+            logger.warning("Whisper model warmup failed (will retry on first request): %s", exc)
+
+    thread = threading.Thread(target=_warmup, daemon=True, name="whisper-preload")
+    thread.start()
 
 
 def process_audio(audio_bytes: bytes, suffix: str) -> Dict[str, Any]:
@@ -140,10 +183,11 @@ def process_audio(audio_bytes: bytes, suffix: str) -> Dict[str, Any]:
     Always deletes the temporary audio file in `finally`.
     Raises SpeechServiceError on validation, model-load, or processing failures.
     """
+    global _model_ready
     if not is_available():
         raise SpeechServiceError(
             "unavailable",
-            "Server-side speech transcription is unavailable (missing faster-whisper or ffmpeg).",
+            "Server-side speech transcription is unavailable (missing faster-whisper).",
         )
 
     if not audio_bytes:
@@ -158,6 +202,7 @@ def process_audio(audio_bytes: bytes, suffix: str) -> Dict[str, Any]:
             tmp_path = tmp_file.name
 
         trans_result = transcription_svc.transcribe(tmp_path)
+        _model_ready = True
         raw_transcript = str(trans_result.get("transcript", "") or "").strip()
         duration = float(trans_result.get("duration", 0.0) or 0.0)
         language = str(trans_result.get("detected_language", "en") or "en")
