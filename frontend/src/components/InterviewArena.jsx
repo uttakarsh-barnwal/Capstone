@@ -97,6 +97,9 @@ export default function InterviewArena({
   const [multipleFacesCount, setMultipleFacesCount] = useState(0);
   const [integrityScore, setIntegrityScore] = useState(100);
   const [serverCv, setServerCv] = useState(null);
+  const [serverSpeech, setServerSpeech] = useState(false);
+  const [hasRecordedAudio, setHasRecordedAudio] = useState(false);
+  const [speechSourceLabel, setSpeechSourceLabel] = useState(null);
 
   const videoRef = useRef(null);
   const calibrationVideoRef = useRef(null);
@@ -104,6 +107,10 @@ export default function InterviewArena({
   const serverCvCanvasRef = useRef(null);
   const serverCvRef = useRef(null);
   const serverCvEverActiveRef = useRef(false);
+  const serverSpeechEverActiveRef = useRef(false);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordedMimeTypeRef = useRef('audio/webm');
   const activeStreamRef = useRef(null);
   const recognitionRef = useRef(null);
   const isRecordingRef = useRef(false);
@@ -403,6 +410,7 @@ export default function InterviewArena({
 
   useEffect(() => {
     serverCvEverActiveRef.current = false;
+    serverSpeechEverActiveRef.current = false;
     if (!session?.id || session.id === 'temp-session') {
       return;
     }
@@ -410,12 +418,26 @@ export default function InterviewArena({
     api.getCapabilities().then((caps) => {
       if (!cancelled) {
         setServerCv(caps?.cv_frame_analysis === true);
+        setServerSpeech(caps?.speech_transcription === true);
       }
     });
     return () => {
       cancelled = true;
     };
   }, [session?.id]);
+
+  // Clear recorded audio chunks on question change or unmount
+  useEffect(() => {
+    audioChunksRef.current = [];
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
+      audioChunksRef.current = [];
+    };
+  }, [currentIndex, followUpActive]);
 
   // REAL Computer Vision Loop (analyzing pixel luminance, facial landmarks, ocular variance, and eye open/close state)
   useEffect(() => {
@@ -731,6 +753,39 @@ export default function InterviewArena({
     };
   }, [inActiveSession, cameraActive, session?.id, serverCv]);
 
+  const stopMediaRecorderAndGetBlob = () => {
+    return new Promise((resolve) => {
+      const recorder = mediaRecorderRef.current;
+      if (!recorder || recorder.state === 'inactive') {
+        if (audioChunksRef.current.length > 0) {
+          resolve(new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current }));
+        } else {
+          resolve(null);
+        }
+        return;
+      }
+
+      const prevOnStop = recorder.onstop;
+      recorder.onstop = (ev) => {
+        if (typeof prevOnStop === 'function') prevOnStop(ev);
+        if (audioChunksRef.current.length > 0) {
+          resolve(new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current }));
+        } else {
+          resolve(null);
+        }
+      };
+      try {
+        recorder.stop();
+      } catch {
+        resolve(
+          audioChunksRef.current.length > 0
+            ? new Blob(audioChunksRef.current, { type: recordedMimeTypeRef.current })
+            : null
+        );
+      }
+    });
+  };
+
   // Real Web Audio API Frequency Analysis & Continuous Recording in Workbench
   const toggleRecording = async () => {
     if (isRecording) {
@@ -740,6 +795,11 @@ export default function InterviewArena({
       try {
         recognitionRef.current?.stop();
       } catch {}
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
     } else {
       if (recognitionRef.current) {
         try {
@@ -747,6 +807,32 @@ export default function InterviewArena({
           setIsRecording(true);
           setLiveHeardText('');
           timerStartRef.current = Date.now();
+
+          // Start MediaRecorder on audio-only stream without stopping shared tracks
+          if (typeof MediaRecorder !== 'undefined' && activeStreamRef.current) {
+            const audioTracks = activeStreamRef.current.getAudioTracks();
+            if (audioTracks.length > 0) {
+              const audioOnlyStream = new MediaStream(audioTracks);
+              const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+              const chosenType = candidates.find((t) =>
+                typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(t)
+              );
+              audioChunksRef.current = [];
+              setHasRecordedAudio(false);
+              const recorder = chosenType
+                ? new MediaRecorder(audioOnlyStream, { mimeType: chosenType })
+                : new MediaRecorder(audioOnlyStream);
+              recordedMimeTypeRef.current = chosenType || recorder.mimeType || 'audio/webm';
+              recorder.ondataavailable = (event) => {
+                if (event.data && event.data.size > 0) {
+                  audioChunksRef.current.push(event.data);
+                  setHasRecordedAudio(true);
+                }
+              };
+              recorder.start(1000);
+              mediaRecorderRef.current = recorder;
+            }
+          }
 
           // Connect Web Audio API to stream if not already connected
           if (!audioContextRef.current && activeStreamRef.current) {
@@ -830,27 +916,79 @@ export default function InterviewArena({
   };
 
   const handleSubmitAnswer = async () => {
-    if (!candidateAnswer.trim()) return;
-
-    // Automatically stop microphone when submitting answer
+    // Stop microphone and flush final MediaRecorder chunk before checking payload
     if (isRecording) {
       isRecordingRef.current = false;
       setIsRecording(false);
       setLiveHeardText('');
       try { recognitionRef.current?.stop(); } catch {}
     }
+    const recordedBlob = await stopMediaRecorderAndGetBlob();
+    const hasAudio = Boolean(recordedBlob && recordedBlob.size > 0);
+    const hasText = Boolean(candidateAnswer.trim());
+
+    if (!hasText && !hasAudio) return;
 
     setIsSubmitting(true);
     const q = followUpActive && followUpQuestion ? followUpQuestion : currentQuestion;
     const sid = session?.id || 'temp-session';
     const qId = q.id || `q-${currentIndex}`;
 
+    let usedAnswerText = candidateAnswer;
+    let ev = null;
+
     try {
-      const ev = await api.submitAnswer(sid, qId, candidateAnswer, {
-        eye_contact_score: eyeContactScore,
-        attentiveness_score: attentivenessScore,
-        speaking_pace: speakingPace,
-      });
+      if (hasAudio && serverSpeech && session?.id && session.id !== 'temp-session') {
+        const audioRes = await api.submitAnswerAudio(
+          sid,
+          qId,
+          recordedBlob,
+          recordedMimeTypeRef.current
+        );
+        if (audioRes.ok && audioRes.data) {
+          serverSpeechEverActiveRef.current = true;
+          ev = audioRes.data;
+          if (audioRes.data.transcript) {
+            usedAnswerText = audioRes.data.transcript;
+            setCandidateAnswer(audioRes.data.transcript);
+          }
+          if (audioRes.data.speech_metrics) {
+            const sm = audioRes.data.speech_metrics;
+            if (typeof sm.words_per_minute === 'number') {
+              setSpeakingPace(Math.round(sm.words_per_minute));
+            }
+            if (typeof sm.filler_word_count === 'number') {
+              setFillerWordsCount(sm.filler_word_count);
+            }
+          }
+          setSpeechSourceLabel('Whisper');
+        } else if (
+          audioRes.status === 422 &&
+          audioRes.data?.code === 'no_speech' &&
+          !hasText
+        ) {
+          audioChunksRef.current = [];
+          setHasRecordedAudio(false);
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
+      if (!ev) {
+        if (!hasText) {
+          setIsSubmitting(false);
+          return;
+        }
+        ev = await api.submitAnswer(sid, qId, usedAnswerText, {
+          eye_contact_score: eyeContactScore,
+          attentiveness_score: attentivenessScore,
+          speaking_pace: speakingPace,
+        });
+        setSpeechSourceLabel('Browser');
+      }
+
+      audioChunksRef.current = [];
+      setHasRecordedAudio(false);
       setCurrentEvaluation(ev);
 
       // Record answer in session state
@@ -859,7 +997,7 @@ export default function InterviewArena({
         question_text: q.question_text,
         question_type: q.question_type || 'Technical',
         difficulty: q.difficulty || 'Medium',
-        candidate_answer: candidateAnswer,
+        candidate_answer: usedAnswerText,
         overall_score: ev.overall_score || 85,
         technical_accuracy_score: ev.technical_accuracy_score || 85,
         communication_score: ev.communication_score || 85,
@@ -867,6 +1005,7 @@ export default function InterviewArena({
         feedback: ev.feedback || 'Answer recorded.',
         strengths: ev.strengths || ['Direct response addressed the core prompt'],
         weaknesses: ev.weaknesses || ['Could elaborate on architecture trade-offs'],
+        speech_metrics: ev.speech_metrics || null,
       };
 
       setAnswersHistory(prev => {
@@ -1003,16 +1142,24 @@ export default function InterviewArena({
       try {
         const telemetryPayload = serverCvEverActiveRef.current
           ? {
-              speaking_pace_wpm: speakingPace,
-              filler_words_count: fillerWordsCount,
+              ...(serverSpeechEverActiveRef.current
+                ? {}
+                : {
+                    speaking_pace_wpm: speakingPace,
+                    filler_words_count: fillerWordsCount,
+                  }),
               tab_switches_count: tabSwitchesCount,
             }
           : {
               eye_contact_ratio: cameraActive ? eyeContactScore : 88.0,
               attentiveness_score: cameraActive ? attentivenessScore : 90.0,
               head_pose_stability: 92.0,
-              speaking_pace_wpm: speakingPace,
-              filler_words_count: fillerWordsCount,
+              ...(serverSpeechEverActiveRef.current
+                ? {}
+                : {
+                    speaking_pace_wpm: speakingPace,
+                    filler_words_count: fillerWordsCount,
+                  }),
               tab_switches_count: tabSwitchesCount,
               gaze_anomalies_count: gazeAnomaliesCount,
               multiple_faces_detected: multipleFacesCount,
@@ -1789,6 +1936,8 @@ export default function InterviewArena({
                         onClick={() => {
                           setCandidateAnswer('');
                           setLiveHeardText('');
+                          audioChunksRef.current = [];
+                          setHasRecordedAudio(false);
                         }}
                         className="px-4 py-3 border-[2px] border-white/10 hover:border-white/30 text-white/40 font-mono text-[12px] uppercase tracking-wider transition-colors cursor-pointer"
                       >
@@ -1805,7 +1954,7 @@ export default function InterviewArena({
                     <div className="flex items-center gap-3">
                       <button
                         onClick={handleSubmitAnswer}
-                        disabled={isSubmitting || !candidateAnswer.trim()}
+                        disabled={isSubmitting || (!candidateAnswer.trim() && !hasRecordedAudio)}
                         className="px-8 py-3 bg-white hover:bg-amber-500 text-black font-black font-mono text-[12px] tracking-widest uppercase flex items-center gap-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                       >
                         {isSubmitting ? (
@@ -1854,8 +2003,44 @@ export default function InterviewArena({
                         <div className="px-3 py-1 border border-white/20 bg-[#050505] text-white">
                           COMM: <strong className="text-amber-500">{currentEvaluation.communication_score || 88}</strong>
                         </div>
+                        {speechSourceLabel && (
+                          <div className={`px-2.5 py-1 border text-[10px] uppercase tracking-wider ${
+                            speechSourceLabel === 'Whisper'
+                              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+                              : 'border-white/20 bg-[#050505] text-white/60'
+                          }`}>
+                            {speechSourceLabel}
+                          </div>
+                        )}
                       </div>
                     </div>
+
+                    {currentEvaluation.speech_metrics && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[10px]">
+                        <div className="p-2 border border-white/10 bg-[#050505]">
+                          <span className="text-white/40 block uppercase">PACE</span>
+                          <strong className="text-white">
+                            {Math.round(currentEvaluation.speech_metrics.words_per_minute)} WPM
+                          </strong>{' '}
+                          <span className="text-amber-500">({currentEvaluation.speech_metrics.pace_label})</span>
+                        </div>
+                        <div className="p-2 border border-white/10 bg-[#050505]">
+                          <span className="text-white/40 block uppercase">PAUSES</span>
+                          <strong className="text-white">{currentEvaluation.speech_metrics.pause_count}</strong>{' '}
+                          <span className="text-white/50">({currentEvaluation.speech_metrics.long_pauses_count} long)</span>
+                        </div>
+                        <div className="p-2 border border-white/10 bg-[#050505]">
+                          <span className="text-white/40 block uppercase">FILLERS</span>
+                          <strong className="text-white">{currentEvaluation.speech_metrics.filler_word_count}</strong>
+                        </div>
+                        <div className="p-2 border border-white/10 bg-[#050505]">
+                          <span className="text-white/40 block uppercase">DELIVERY</span>
+                          <strong className="text-emerald-400">
+                            {Math.round(currentEvaluation.speech_metrics.speech_delivery_score)}/100
+                          </strong>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Feedback Note */}
                     <p className="text-white/80 font-mono text-[12px] leading-relaxed">

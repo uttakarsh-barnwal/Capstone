@@ -3,3 +3,4 @@
 # numpy==2.2.0 in requirements.txt unless numpy is downgraded or pinned to <2.0.0.
 opencv-python-headless==4.11.0.86
 mediapipe==0.10.21
+faster-whisper>=1.0.0

@@ -110,6 +110,7 @@ class InterviewSessionManager:
         api_key: Optional[str] = None,
         audio_path: Optional[str] = None,
         multimodal_data: Optional[Dict[str, Any]] = None,
+        speech_metrics: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         session = self.get_session(session_id)
         if not session:
@@ -161,11 +162,33 @@ class InterviewSessionManager:
             "created_at": now,
         }
 
+        if speech_metrics is not None:
+            answer_record["speech_metrics"] = speech_metrics
+
         session["answers"][str(question_id)] = answer_record
         session["updated_at"] = now
 
         if multimodal_data:
             self.update_multimodal(session_id, multimodal_data)
+
+        if speech_metrics is not None:
+            metrics_list = [
+                a["speech_metrics"]
+                for a in session["answers"].values()
+                if a.get("speech_metrics")
+            ]
+            if metrics_list:
+                mean_wpm = sum(float(m.get("words_per_minute", 0.0)) for m in metrics_list) / len(metrics_list)
+                total_fillers = sum(int(m.get("filler_word_count", 0)) for m in metrics_list)
+                mean_delivery = sum(float(m.get("speech_delivery_score", 0.0)) for m in metrics_list) / len(metrics_list)
+                self.update_multimodal(
+                    session_id,
+                    {
+                        "speaking_pace_wpm": round(mean_wpm, 1),
+                        "filler_words_count": int(total_fillers),
+                        "speech_delivery_score": round(mean_delivery, 1),
+                    },
+                )
 
         return answer_record
 

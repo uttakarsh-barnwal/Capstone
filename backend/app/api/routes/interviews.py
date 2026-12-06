@@ -22,9 +22,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.services import cv_service
+from app.services import cv_service, speech_service
 from app.services.genai_service import extract_resume_text, genai_service
 from app.services.interview_service import interview_session_manager
+from app.services.speech_service import SpeechServiceError, content_type_to_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +150,7 @@ async def get_capabilities():
     """Report optional server-side AI/ML capabilities available on this backend."""
     return {
         "cv_frame_analysis": cv_service.is_available(),
+        "speech_transcription": speech_service.is_available(),
     }
 
 
@@ -196,6 +198,92 @@ async def submit_answer(
         return result
     except Exception as exc:
         logger.error("Answer submission failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Answer processing failed: {exc}")
+
+
+@router.post("/{interview_id}/questions/{question_id}/answers/audio", status_code=status.HTTP_200_OK)
+async def submit_answer_audio(
+    interview_id: str,
+    question_id: str,
+    audio: UploadFile = File(..., description="Recorded candidate audio (webm, wav, mp3, m4a)"),
+    x_groq_api_key: Optional[str] = Header(None, alias="X-Groq-Api-Key"),
+):
+    """
+    Transcribe recorded candidate audio with Whisper, compute speech delivery metrics,
+    and score the resulting transcript via the existing answer evaluation pipeline.
+    """
+    session = interview_session_manager.get_session(interview_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+
+    if not speech_service.is_available():
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Server-side speech transcription is unavailable.",
+                "speech_available": False,
+            },
+        )
+
+    suffix = content_type_to_suffix(audio.content_type)
+    if suffix is None:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported audio content type: {audio.content_type}.",
+        )
+
+    MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB
+    chunk_size = 256 * 1024
+    total_bytes = 0
+    chunks = []
+    while True:
+        chunk = await audio.read(chunk_size)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_AUDIO_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Audio payload exceeds maximum allowed size of 15 MB.",
+            )
+        chunks.append(chunk)
+
+    audio_bytes = b"".join(chunks)
+    if not audio_bytes:
+        raise HTTPException(status_code=422, detail="Empty audio payload.")
+
+    try:
+        speech_result = await run_in_threadpool(speech_service.process_audio, audio_bytes, suffix)
+    except SpeechServiceError as exc:
+        if exc.code in {"unavailable", "model_load_error"}:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": exc.message, "speech_available": False},
+            )
+        raise HTTPException(status_code=422, detail=exc.message)
+
+    transcript = str(speech_result.get("transcript", "")).strip()
+    if len(transcript.split()) < 2:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"detail": "No speech detected", "code": "no_speech"},
+        )
+
+    try:
+        answer_record = interview_session_manager.submit_answer(
+            session_id=interview_id,
+            question_id=question_id,
+            candidate_answer=transcript,
+            api_key=x_groq_api_key,
+            speech_metrics=speech_result["speech_metrics"],
+        )
+        return {
+            **answer_record,
+            "transcript": transcript,
+            "speech_metrics": speech_result["speech_metrics"],
+        }
+    except Exception as exc:
+        logger.error("Audio answer evaluation failed: %s", exc)
         raise HTTPException(status_code=500, detail=f"Answer processing failed: {exc}")
 
 

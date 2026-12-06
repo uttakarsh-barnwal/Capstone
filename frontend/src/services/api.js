@@ -133,6 +133,46 @@ export const api = {
     }
   },
 
+  /** Submit recorded audio answer for Whisper transcription, delivery scoring, and AI evaluation */
+  async submitAnswerAudio(interviewId, questionId, blob, mimeType = "audio/webm") {
+    try {
+      const baseType = (mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
+      const extMap = {
+        "audio/webm": "webm",
+        "audio/wav": "wav",
+        "audio/x-wav": "wav",
+        "audio/wave": "wav",
+        "audio/mpeg": "mp3",
+        "audio/mp4": "m4a",
+        "audio/x-m4a": "m4a",
+      };
+      const ext = extMap[baseType] || "webm";
+
+      const formData = new FormData();
+      formData.append("audio", blob, `answer.${ext}`);
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      try {
+        const res = await fetch(
+          `${API_BASE}/interviews/${interviewId}/questions/${questionId}/answers/audio`,
+          {
+            method: "POST",
+            headers: getHeaders(),
+            body: formData,
+            signal: controller.signal,
+          }
+        );
+        const data = await res.json().catch(() => null);
+        return { ok: res.ok, status: res.status, data };
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    } catch {
+      return { ok: false, status: 0, data: null };
+    }
+  },
+
   /** Send computer vision face/eye telemetry */
   async sendMultimodalTelemetry(interviewId, telemetry) {
     try {

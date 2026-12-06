@@ -240,6 +240,45 @@ Key variables:
 
 ---
 
+## Optional Server-Side Speech & CV (`requirements-ml.txt`)
+
+The base backend (`requirements.txt`) boots and runs all core routes without ML/CV dependencies. To enable server-side **MediaPipe Face Mesh** and **Whisper speech transcription + delivery metrics**:
+
+### 1. Install Python ML Dependencies
+```bash
+pip install -r requirements.txt -r requirements-ml.txt
+```
+
+### 2. Install FFmpeg (required for browser `.webm`/`.m4a` audio)
+* **Ubuntu / Debian:**
+  ```bash
+  sudo apt update && sudo apt install -y ffmpeg
+  ```
+* **macOS (Homebrew):**
+  ```bash
+  brew install ffmpeg
+  ```
+* **Windows (Chocolatey / Winget):**
+  ```powershell
+  choco install ffmpeg
+  # or: winget install Gyan.FFmpeg
+  ```
+
+### 3. Whisper Environment Variables
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `WHISPER_MODEL` (or `WHISPER_MODEL_SIZE`) | `base` | Model size (`tiny`, `base`, `small`, `medium`, `large-v3`). Larger models improve accuracy at the cost of RAM/CPU latency. |
+| `WHISPER_DEVICE` | `cpu` | Inference device (`cpu` or `cuda`). |
+| `WHISPER_COMPUTE_TYPE` | `int8` | Quantization type (`int8`, `float16`, `float32`). `int8` is fastest on CPU. |
+| `WHISPER_LANGUAGE` | `en` | Expected language code (e.g. `en`). |
+
+### 4. Latency & Graceful Fallbacks
+* **First-request latency:** The Whisper model is loaded lazily on the first audio transcription request (never at app startup). The first call downloads and caches the model weights locally; subsequent requests reuse the cached singleton.
+* **Missing `faster-whisper` or `ffmpeg`:** The backend boots normally, `GET /api/v1/interviews/capabilities` reports `"speech_transcription": false`, `POST .../answers/audio` returns `503 Service Unavailable`, and the frontend silently falls back to browser `SpeechRecognition` + the text `answers` endpoint.
+* **Missing `mediapipe` / `opencv`:** `GET /api/v1/interviews/capabilities` reports `"cv_frame_analysis": false`, `POST .../multimodal/frame` returns `503`, and the frontend falls back to browser canvas heuristics.
+
+---
+
 ## Deployment
 
 ### Cloud Platforms
