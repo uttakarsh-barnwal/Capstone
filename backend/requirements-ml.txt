@@ -1,0 +1,5 @@
+# Optional Computer Vision dependencies for server-side MediaPipe Face Mesh analysis.
+# Note: mediapipe==0.10.21 requires numpy<2 (e.g., numpy==1.26.4), which conflicts with
+# numpy==2.2.0 in requirements.txt unless numpy is downgraded or pinned to <2.0.0.
+opencv-python-headless==4.11.0.86
+mediapipe==0.10.21

@@ -96,10 +96,14 @@ export default function InterviewArena({
   const [gazeAnomaliesCount, setGazeAnomaliesCount] = useState(0);
   const [multipleFacesCount, setMultipleFacesCount] = useState(0);
   const [integrityScore, setIntegrityScore] = useState(100);
+  const [serverCv, setServerCv] = useState(null);
 
   const videoRef = useRef(null);
   const calibrationVideoRef = useRef(null);
   const analysisCanvasRef = useRef(null);
+  const serverCvCanvasRef = useRef(null);
+  const serverCvRef = useRef(null);
+  const serverCvEverActiveRef = useRef(false);
   const activeStreamRef = useRef(null);
   const recognitionRef = useRef(null);
   const isRecordingRef = useRef(false);
@@ -391,6 +395,28 @@ export default function InterviewArena({
     }
   };
 
+  useEffect(() => {
+    serverCvRef.current = Boolean(
+      inActiveSession && session?.id && session.id !== 'temp-session' && serverCv === true
+    );
+  }, [inActiveSession, session?.id, serverCv]);
+
+  useEffect(() => {
+    serverCvEverActiveRef.current = false;
+    if (!session?.id || session.id === 'temp-session') {
+      return;
+    }
+    let cancelled = false;
+    api.getCapabilities().then((caps) => {
+      if (!cancelled) {
+        setServerCv(caps?.cv_frame_analysis === true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.id]);
+
   // REAL Computer Vision Loop (analyzing pixel luminance, facial landmarks, ocular variance, and eye open/close state)
   useEffect(() => {
     if (!cameraActive) return;
@@ -400,6 +426,7 @@ export default function InterviewArena({
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
     const interval = setInterval(() => {
+      if (serverCvRef.current === true) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2 || video.videoWidth === 0) return;
 
@@ -606,6 +633,103 @@ export default function InterviewArena({
 
     return () => clearInterval(interval);
   }, [cameraActive]);
+
+  // Server-side MediaPipe CV frame-analysis loop (only during active question phase; falls back to browser heuristic on 503 or 3 failures)
+  useEffect(() => {
+    if (!inActiveSession || !cameraActive || !session?.id || session.id === 'temp-session' || serverCv !== true) {
+      return;
+    }
+
+    const activeSessionId = session.id;
+
+    if (!serverCvCanvasRef.current) {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = 320;
+      offscreen.height = 240;
+      serverCvCanvasRef.current = offscreen;
+    }
+    const canvas = serverCvCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const controller = new AbortController();
+    let inFlight = false;
+    let consecutiveFailures = 0;
+
+    const interval = setInterval(() => {
+      if (inFlight || controller.signal.aborted) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+
+      inFlight = true;
+      ctx.drawImage(video, 0, 0, 320, 240);
+      canvas.toBlob(
+        async (blob) => {
+          if (!blob || controller.signal.aborted) {
+            inFlight = false;
+            return;
+          }
+          try {
+            const res = await api.sendCvFrame(activeSessionId, blob, controller.signal);
+            if (controller.signal.aborted) return;
+
+            if (res.status === 503) {
+              setServerCv(false);
+              return;
+            }
+            if (!res.ok || !res.data?.live) {
+              consecutiveFailures += 1;
+              if (consecutiveFailures >= 3) {
+                setServerCv(false);
+              }
+              return;
+            }
+
+            consecutiveFailures = 0;
+            serverCvEverActiveRef.current = true;
+            const { live, frame, telemetry } = res.data;
+            setEyeContactScore(Math.round(live.eye_contact_ratio));
+            setAttentivenessScore(Math.round(live.attentiveness_score));
+            setEyesClosed(Boolean(live.eyes_closed));
+            setFaceLocked(live.faces_count > 0);
+
+            if (telemetry) {
+              if (typeof telemetry.gaze_anomalies_count === 'number') {
+                setGazeAnomaliesCount(telemetry.gaze_anomalies_count);
+              }
+              if (typeof telemetry.multiple_faces_detected === 'number') {
+                setMultipleFacesCount(telemetry.multiple_faces_detected);
+              }
+              if (typeof telemetry.integrity_score === 'number') {
+                setIntegrityScore(Math.round(telemetry.integrity_score));
+              }
+            }
+
+            if (live.faces_count === 0) {
+              setProctorStatus('NO FACE DETECTED // LOOK AT CAMERA');
+            } else if (live.faces_count > 1) {
+              setProctorStatus('MULTIPLE FACES DETECTED');
+            } else if (live.eyes_closed) {
+              setProctorStatus('EYES CLOSED // ATTENTION LOST');
+            } else if (frame?.gaze_anomaly) {
+              setProctorStatus('GAZE DEVIATED // TURN TOWARD LENS');
+            } else {
+              setProctorStatus('GAZE LOCKED // ATTENTIVE');
+            }
+          } finally {
+            inFlight = false;
+          }
+        },
+        'image/jpeg',
+        0.6
+      );
+    }, 1700);
+
+    return () => {
+      clearInterval(interval);
+      controller.abort();
+    };
+  }, [inActiveSession, cameraActive, session?.id, serverCv]);
 
   // Real Web Audio API Frequency Analysis & Continuous Recording in Workbench
   const toggleRecording = async () => {
@@ -877,16 +1001,23 @@ export default function InterviewArena({
     let backendReport = null;
     if (session?.id) {
       try {
-        await api.sendMultimodalTelemetry(session.id, {
-          eye_contact_ratio: cameraActive ? eyeContactScore : 88.0,
-          attentiveness_score: cameraActive ? attentivenessScore : 90.0,
-          head_pose_stability: 92.0,
-          speaking_pace_wpm: speakingPace,
-          filler_words_count: fillerWordsCount,
-          tab_switches_count: tabSwitchesCount,
-          gaze_anomalies_count: gazeAnomaliesCount,
-          multiple_faces_detected: multipleFacesCount,
-        });
+        const telemetryPayload = serverCvEverActiveRef.current
+          ? {
+              speaking_pace_wpm: speakingPace,
+              filler_words_count: fillerWordsCount,
+              tab_switches_count: tabSwitchesCount,
+            }
+          : {
+              eye_contact_ratio: cameraActive ? eyeContactScore : 88.0,
+              attentiveness_score: cameraActive ? attentivenessScore : 90.0,
+              head_pose_stability: 92.0,
+              speaking_pace_wpm: speakingPace,
+              filler_words_count: fillerWordsCount,
+              tab_switches_count: tabSwitchesCount,
+              gaze_anomalies_count: gazeAnomaliesCount,
+              multiple_faces_detected: multipleFacesCount,
+            };
+        await api.sendMultimodalTelemetry(session.id, telemetryPayload);
         await api.finishInterview(session.id);
         backendReport = await api.getEvaluation(session.id);
       } catch (err) {
@@ -1425,6 +1556,13 @@ export default function InterviewArena({
                             : 'border-emerald-500/40 text-emerald-400'
                         }`}>
                           {eyesClosed ? 'EYES: CLOSED' : 'EYES: OPEN'}
+                        </div>
+                        <div className={`px-2 py-1 bg-black/85 border font-mono text-[9px] uppercase tracking-widest ${
+                          serverCv === true && session?.id && session.id !== 'temp-session'
+                            ? 'border-emerald-500/40 text-emerald-300'
+                            : 'border-white/20 text-white/60'
+                        }`}>
+                          {serverCv === true && session?.id && session.id !== 'temp-session' ? 'Server CV' : 'Browser estimate'}
                         </div>
                       </div>
                       <div className={`absolute top-3 right-3 px-2 py-1 bg-black/85 border font-mono text-[10px] uppercase tracking-widest ${

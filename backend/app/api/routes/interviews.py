@@ -18,8 +18,11 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.services import cv_service
 from app.services.genai_service import extract_resume_text, genai_service
 from app.services.interview_service import interview_session_manager
 
@@ -141,6 +144,14 @@ async def list_interviews():
     return interview_session_manager.list_sessions()
 
 
+@router.get("/capabilities", status_code=status.HTTP_200_OK)
+async def get_capabilities():
+    """Report optional server-side AI/ML capabilities available on this backend."""
+    return {
+        "cv_frame_analysis": cv_service.is_available(),
+    }
+
+
 @router.get("/{interview_id}", status_code=status.HTTP_200_OK)
 async def get_interview(interview_id: str):
     """Get status and details of an interview session."""
@@ -193,8 +204,71 @@ async def update_multimodal_telemetry(interview_id: str, telemetry: MultimodalTe
     """
     Ingest visual attention (OpenCV/MediaPipe face mesh) and speech metrics.
     """
-    updated = interview_session_manager.update_multimodal(interview_id, telemetry.model_dump())
+    updated = interview_session_manager.update_multimodal(
+        interview_id,
+        telemetry.model_dump(exclude_unset=True),
+    )
     return {"status": "ok", "multimodal_telemetry": updated}
+
+
+@router.post("/{interview_id}/multimodal/frame", status_code=status.HTTP_200_OK)
+async def analyze_multimodal_frame(
+    interview_id: str,
+    frame: UploadFile = File(..., description="JPEG or PNG webcam frame"),
+):
+    """
+    Analyze a single webcam frame server-side with MediaPipe Face Mesh
+    and update session-level CV telemetry.
+    """
+    session = interview_session_manager.get_session(interview_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Interview session not found.")
+
+    if not cv_service.is_available():
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Server-side computer vision analysis is unavailable.",
+                "cv_available": False,
+            },
+        )
+
+    if frame.content_type not in {"image/jpeg", "image/png"}:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported frame content type. Expected image/jpeg or image/png.",
+        )
+
+    MAX_FRAME_BYTES = 300 * 1024  # 300 KB
+    chunk_size = 64 * 1024
+    total_bytes = 0
+    chunks = []
+    while True:
+        chunk = await frame.read(chunk_size)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_FRAME_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Frame payload exceeds maximum allowed size of 300 KB.",
+            )
+        chunks.append(chunk)
+
+    image_bytes = b"".join(chunks)
+    if not image_bytes:
+        raise HTTPException(status_code=422, detail="Empty frame payload.")
+
+    try:
+        result = await run_in_threadpool(cv_service.analyze_and_aggregate, interview_id, image_bytes)
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except RuntimeError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": str(exc), "cv_available": False},
+        )
 
 
 @router.post("/{interview_id}/finish", status_code=status.HTTP_200_OK)
@@ -204,6 +278,7 @@ async def finish_interview(interview_id: str):
     """
     try:
         session = interview_session_manager.finish_session(interview_id)
+        cv_service.reset(interview_id)
         return session
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))

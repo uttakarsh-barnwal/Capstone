@@ -100,6 +100,39 @@ export const api = {
     return res.json();
   },
 
+  /** Check backend optional AI/ML capabilities */
+  async getCapabilities() {
+    try {
+      const res = await fetch(`${API_BASE}/interviews/capabilities`, {
+        method: "GET",
+        headers: getHeaders(),
+      });
+      if (!res.ok) return {};
+      return await res.json();
+    } catch {
+      return {};
+    }
+  },
+
+  /** Send a single webcam frame (JPEG/PNG Blob) for server-side CV analysis */
+  async sendCvFrame(interviewId, blob, signal) {
+    try {
+      const formData = new FormData();
+      formData.append("frame", blob, "frame.jpg");
+
+      const res = await fetch(`${API_BASE}/interviews/${interviewId}/multimodal/frame`, {
+        method: "POST",
+        headers: getHeaders(),
+        body: formData,
+        signal,
+      });
+      const data = await res.json().catch(() => null);
+      return { ok: res.ok, status: res.status, data };
+    } catch {
+      return { ok: false, status: 0, data: null };
+    }
+  },
+
   /** Send computer vision face/eye telemetry */
   async sendMultimodalTelemetry(interviewId, telemetry) {
     try {
