@@ -134,7 +134,7 @@ export const api = {
   },
 
   /** Submit recorded audio answer for Whisper transcription, delivery scoring, and AI evaluation */
-  async submitAnswerAudio(interviewId, questionId, blob, mimeType = "audio/webm") {
+  async submitAnswerAudio(interviewId, questionId, blob, mimeType = "audio/webm", timeoutMs = 30000) {
     try {
       const baseType = (mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
       const extMap = {
@@ -152,7 +152,7 @@ export const api = {
       formData.append("audio", blob, `answer.${ext}`);
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const res = await fetch(
           `${API_BASE}/interviews/${interviewId}/questions/${questionId}/answers/audio`,

@@ -21,6 +21,8 @@ from app.services.genai_service import genai_service
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_SPEAKING_PACE_WPM: float = 140.0
+
 
 class InterviewSessionManager:
     """In-memory active interview sessions store with DB synchronization hooks."""
@@ -75,7 +77,7 @@ class InterviewSessionManager:
                 "eye_contact_ratio": 88.0,
                 "attentiveness_score": 90.0,
                 "head_pose_stability": 92.0,
-                "speaking_pace_wpm": 140.0,
+                "speaking_pace_wpm": DEFAULT_SPEAKING_PACE_WPM,
                 "filler_words_count": 2,
                 "tab_switches_count": 0,
                 "gaze_anomalies_count": 0,
@@ -193,7 +195,7 @@ class InterviewSessionManager:
             self.update_multimodal(
                 session_id,
                 {
-                    "speaking_pace_wpm": 140.0,
+                    "speaking_pace_wpm": DEFAULT_SPEAKING_PACE_WPM,
                     "filler_words_count": 0,
                     "speech_delivery_score": None,
                 },

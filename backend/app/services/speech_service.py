@@ -15,7 +15,6 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
-import shutil
 import sys
 import tempfile
 import threading
@@ -93,10 +92,13 @@ except Exception as exc:
 # ─── Lazy Thread-Safe Singletons ──────────────────────────────────────────────
 
 _init_lock = threading.Lock()
+_model_load_lock = threading.Lock()
+_warmup_lock = threading.Lock()
 _transcription_service: Any = None
 _text_service: Any = None
 _metrics_service: Any = None
 _model_ready: bool = False
+_warmup_in_progress: bool = False
 
 
 def _get_services():
@@ -149,6 +151,54 @@ def is_model_ready() -> bool:
     return bool(_model_ready or (isinstance(cache, dict) and len(cache) > 0))
 
 
+def _ensure_model_loaded(transcription_svc: Any) -> None:
+    """Load the Whisper model once under _model_load_lock, re-checking readiness inside."""
+    global _model_ready
+    if is_model_ready():
+        return
+    with _model_load_lock:
+        if is_model_ready():
+            return
+        try:
+            transcription_svc.get_model()
+            _model_ready = True
+        except _ModelLoadError as exc:
+            raise SpeechServiceError("model_load_error", str(exc)) from exc
+        except Exception as exc:
+            raise SpeechServiceError("model_load_error", f"Failed to load Whisper model: {exc}") from exc
+
+
+def ensure_warmup_started() -> None:
+    """
+    Start a background daemon thread to warm up the Whisper model if speech is
+    available, the model is not yet ready, and no warmup is already running.
+    """
+    global _warmup_in_progress
+    if not is_available() or is_model_ready():
+        return
+
+    with _warmup_lock:
+        if not is_available() or is_model_ready() or _warmup_in_progress:
+            return
+        _warmup_in_progress = True
+
+        def _warmup() -> None:
+            global _warmup_in_progress
+            try:
+                logger.info("Starting background Whisper model warmup...")
+                transcription_svc, _, _ = _get_services()
+                _ensure_model_loaded(transcription_svc)
+                logger.info("Whisper model warmup complete.")
+            except Exception as exc:
+                logger.warning("Whisper model warmup failed (will retry on first request): %s", exc)
+            finally:
+                with _warmup_lock:
+                    _warmup_in_progress = False
+
+        thread = threading.Thread(target=_warmup, daemon=True, name="whisper-preload")
+        thread.start()
+
+
 def preload_model_async() -> None:
     """
     Start a non-blocking daemon thread to warm up the Whisper model at startup
@@ -160,20 +210,7 @@ def preload_model_async() -> None:
     if preload_flag not in {"1", "true", "yes"}:
         logger.info("WHISPER_PRELOAD is disabled; skipping Whisper warmup.")
         return
-
-    def _warmup() -> None:
-        global _model_ready
-        try:
-            logger.info("Starting background Whisper model warmup...")
-            transcription_svc, _, _ = _get_services()
-            transcription_svc.get_model()
-            _model_ready = True
-            logger.info("Whisper model warmup complete.")
-        except Exception as exc:
-            logger.warning("Whisper model warmup failed (will retry on first request): %s", exc)
-
-    thread = threading.Thread(target=_warmup, daemon=True, name="whisper-preload")
-    thread.start()
+    ensure_warmup_started()
 
 
 def process_audio(audio_bytes: bytes, suffix: str) -> Dict[str, Any]:
@@ -201,6 +238,7 @@ def process_audio(audio_bytes: bytes, suffix: str) -> Dict[str, Any]:
             tmp_file.write(audio_bytes)
             tmp_path = tmp_file.name
 
+        _ensure_model_loaded(transcription_svc)
         trans_result = transcription_svc.transcribe(tmp_path)
         _model_ready = True
         raw_transcript = str(trans_result.get("transcript", "") or "").strip()

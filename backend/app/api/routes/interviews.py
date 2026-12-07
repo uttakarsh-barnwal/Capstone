@@ -148,9 +148,12 @@ async def list_interviews():
 @router.get("/capabilities", status_code=status.HTTP_200_OK)
 async def get_capabilities():
     """Report optional server-side AI/ML capabilities available on this backend."""
+    speech_available = speech_service.is_available()
+    if speech_available and not speech_service.is_model_ready():
+        speech_service.ensure_warmup_started()
     return {
         "cv_frame_analysis": cv_service.is_available(),
-        "speech_transcription": speech_service.is_available(),
+        "speech_transcription": speech_available,
         "speech_model_ready": speech_service.is_model_ready(),
     }
 

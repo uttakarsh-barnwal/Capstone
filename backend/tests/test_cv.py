@@ -189,7 +189,10 @@ def test_cv_service_multi_face_debounce_and_mean_accumulation():
 # ─── 3. Endpoint Tests ────────────────────────────────────────────────────────
 
 async def test_capabilities_not_captured_by_interview_id(client):
-    resp = await client.get("/api/v1/interviews/capabilities")
+    from app.services import speech_service
+
+    with patch.object(speech_service, "ensure_warmup_started"):
+        resp = await client.get("/api/v1/interviews/capabilities")
     assert resp.status_code == 200
     body = resp.json()
     assert "cv_frame_analysis" in body

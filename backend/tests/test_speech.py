@@ -10,6 +10,8 @@ Unit and integration tests for server-side speech transcription & delivery metri
 from __future__ import annotations
 
 import os
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -78,6 +80,7 @@ def test_speech_service_process_audio_and_temp_cleanup():
 
     with (
         patch.object(speech_service, "is_available", return_value=True),
+        patch.object(speech_service, "is_model_ready", return_value=True),
         patch.object(speech_service, "_get_services", return_value=(mock_trans, mock_text, mock_metrics)),
     ):
         result = speech_service.process_audio(b"fake-webm-bytes", ".webm")
@@ -104,6 +107,7 @@ def test_speech_service_temp_cleanup_on_exception():
 
     with (
         patch.object(speech_service, "is_available", return_value=True),
+        patch.object(speech_service, "is_model_ready", return_value=True),
         patch.object(speech_service, "_get_services", return_value=(mock_trans, MagicMock(), MagicMock())),
     ):
         with pytest.raises(SpeechServiceError) as exc_info:
@@ -117,7 +121,8 @@ def test_speech_service_temp_cleanup_on_exception():
 # ─── 2. Endpoint Tests ────────────────────────────────────────────────────────
 
 async def test_capabilities_includes_speech_transcription(client):
-    resp = await client.get("/api/v1/interviews/capabilities")
+    with patch.object(speech_service, "ensure_warmup_started"):
+        resp = await client.get("/api/v1/interviews/capabilities")
     assert resp.status_code == 200
     data = resp.json()
     assert "speech_transcription" in data
@@ -185,6 +190,113 @@ def test_get_services_setup_failure_maps_to_model_load_error():
         with pytest.raises(SpeechServiceError) as exc_info:
             speech_service._get_services()
         assert exc_info.value.code == "model_load_error"
+
+
+async def test_capabilities_triggers_warmup_once_and_respects_preload_env(client, monkeypatch):
+    monkeypatch.setenv("WHISPER_PRELOAD", "false")
+    started_threads = []
+
+    class FakeThread:
+        def __init__(self, target=None, daemon=None, name=None):
+            self.target = target
+            self.daemon = daemon
+            self.name = name
+
+        def start(self):
+            started_threads.append(self)
+
+    with (
+        patch.object(speech_service, "is_available", return_value=True),
+        patch.object(speech_service, "is_model_ready", return_value=False),
+        patch.object(speech_service, "_warmup_in_progress", False),
+        patch("app.services.speech_service.threading.Thread", FakeThread),
+    ):
+        # WHISPER_PRELOAD=false -> startup preload does NOT start a thread
+        speech_service.preload_model_async()
+        assert len(started_threads) == 0
+
+        # Calling /capabilities multiple times starts warmup at most ONCE
+        r1 = await client.get("/api/v1/interviews/capabilities")
+        r2 = await client.get("/api/v1/interviews/capabilities")
+        r3 = await client.get("/api/v1/interviews/capabilities")
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert r3.status_code == 200
+        assert len(started_threads) == 1
+
+
+def test_concurrent_warmup_and_process_audio_loads_model_once():
+    load_calls = 0
+    cache: dict = {}
+
+    mock_trans = MagicMock()
+
+    def slow_get_model():
+        nonlocal load_calls
+        time.sleep(0.05)
+        load_calls += 1
+        cache["base_cpu_int8"] = object()
+        return cache["base_cpu_int8"]
+
+    mock_trans.get_model.side_effect = slow_get_model
+    mock_trans.transcribe.return_value = {
+        "transcript": "Async FastAPI handles concurrent requests cleanly.",
+        "detected_language": "en",
+        "duration": 2.5,
+        "segments": [{"id": 0, "start": 0.0, "end": 2.5, "text": "Async FastAPI handles concurrent requests cleanly."}],
+    }
+
+    mock_text = MagicMock()
+    mock_text.process_transcript.return_value = {
+        "cleaned_transcript": "Async FastAPI handles concurrent requests cleanly.",
+        "word_count": 6,
+        "filler_word_count": 0,
+        "filler_words_found": {},
+    }
+
+    mock_metrics = MagicMock()
+    mock_metrics.compute_metrics.return_value = {
+        "words_per_minute": 144.0,
+        "pace_label": "Optimal",
+        "pause_count": 0,
+        "long_pauses_count": 0,
+        "total_pause_duration": 0.0,
+        "speech_delivery_score": 90.0,
+        "answer_duration_label": "Short",
+        "feedback": "Clear.",
+    }
+
+    with (
+        patch.object(speech_service, "is_available", return_value=True),
+        patch.object(speech_service, "_model_ready", False),
+        patch.object(speech_service, "_warmup_in_progress", False),
+        patch.object(speech_service._TranscriptionService, "_model_cache", cache),
+        patch.object(speech_service, "_get_services", return_value=(mock_trans, mock_text, mock_metrics)),
+    ):
+        errors: list[Exception] = []
+
+        def run_warmup():
+            try:
+                speech_service._ensure_model_loaded(mock_trans)
+            except Exception as exc:
+                errors.append(exc)
+
+        def run_process():
+            try:
+                speech_service.process_audio(b"fake-audio", ".webm")
+            except Exception as exc:
+                errors.append(exc)
+
+        t1 = threading.Thread(target=run_warmup)
+        t2 = threading.Thread(target=run_process)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+        assert errors == []
+        assert load_calls == 1
+        assert speech_service.is_model_ready() is True
 
 
 async def test_audio_answer_endpoint_success_and_telemetry_update(client):

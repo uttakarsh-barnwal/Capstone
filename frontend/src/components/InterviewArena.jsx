@@ -98,9 +98,11 @@ export default function InterviewArena({
   const [integrityScore, setIntegrityScore] = useState(100);
   const [serverCv, setServerCv] = useState(null);
   const [serverSpeech, setServerSpeech] = useState(false);
+  const [speechModelReady, setSpeechModelReady] = useState(false);
   const [hasRecordedAudio, setHasRecordedAudio] = useState(false);
   const [speechSourceLabel, setSpeechSourceLabel] = useState(null);
   const [audioUploadError, setAudioUploadError] = useState(null);
+  const [failedAudioBlob, setFailedAudioBlob] = useState(null);
 
   const videoRef = useRef(null);
   const calibrationVideoRef = useRef(null);
@@ -113,7 +115,6 @@ export default function InterviewArena({
   const mediaRecorderStopPromiseRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recordedMimeTypeRef = useRef('audio/webm');
-  const failedAudioBlobRef = useRef(null);
   const activeStreamRef = useRef(null);
   const recognitionRef = useRef(null);
   const isRecordingRef = useRef(false);
@@ -419,8 +420,6 @@ export default function InterviewArena({
     }
     let cancelled = false;
     let pollTimer = null;
-    let pollCount = 0;
-    const MAX_POLLS = 12;
 
     const checkCaps = async () => {
       const caps = await api.getCapabilities();
@@ -428,20 +427,17 @@ export default function InterviewArena({
       setServerCv(caps?.cv_frame_analysis === true);
       const speechAvailable = caps?.speech_transcription === true;
       const speechReady = caps?.speech_model_ready === true;
-      setServerSpeech(speechAvailable && speechReady);
+      setServerSpeech(speechAvailable);
+      setSpeechModelReady(speechReady);
 
       if (speechAvailable && !speechReady && !pollTimer) {
         pollTimer = setInterval(async () => {
-          pollCount += 1;
-          if (cancelled || pollCount > MAX_POLLS) {
-            clearInterval(pollTimer);
-            pollTimer = null;
-            return;
-          }
+          if (cancelled) return;
           const nextCaps = await api.getCapabilities();
           if (cancelled) return;
           if (nextCaps?.speech_model_ready === true) {
             setServerSpeech(nextCaps?.speech_transcription === true);
+            setSpeechModelReady(true);
             clearInterval(pollTimer);
             pollTimer = null;
           }
@@ -459,7 +455,6 @@ export default function InterviewArena({
   // Clear recorded audio chunks on question change or unmount
   useEffect(() => {
     audioChunksRef.current = [];
-    failedAudioBlobRef.current = null;
     mediaRecorderStopPromiseRef.current = null;
     return () => {
       const rec = mediaRecorderRef.current;
@@ -471,7 +466,6 @@ export default function InterviewArena({
       mediaRecorderRef.current = null;
       mediaRecorderStopPromiseRef.current = null;
       audioChunksRef.current = [];
-      failedAudioBlobRef.current = null;
     };
   }, [currentIndex, followUpActive]);
 
@@ -992,45 +986,53 @@ export default function InterviewArena({
 
     try {
       if (hasAudio && serverSpeech && session?.id && session.id !== 'temp-session') {
-        const audioRes = await api.submitAnswerAudio(
-          sid,
-          qId,
-          recordedBlob,
-          recordedMimeTypeRef.current
-        );
-        if (audioRes.ok && audioRes.data) {
-          serverSpeechEverActiveRef.current = true;
-          failedAudioBlobRef.current = null;
-          ev = audioRes.data;
-          if (audioRes.data.transcript) {
-            usedAnswerText = audioRes.data.transcript;
-            setCandidateAnswer(audioRes.data.transcript);
-          }
-          if (audioRes.data.speech_metrics) {
-            const sm = audioRes.data.speech_metrics;
-            if (typeof sm.words_per_minute === 'number') {
-              setSpeakingPace(Math.round(sm.words_per_minute));
+        const latestCaps = await api.getCapabilities();
+        const isModelReadyNow = latestCaps?.speech_model_ready === true;
+        setSpeechModelReady(isModelReadyNow);
+
+        if (isModelReadyNow || !hasText) {
+          const timeoutMs = isModelReadyNow ? 30000 : 90000;
+          const audioRes = await api.submitAnswerAudio(
+            sid,
+            qId,
+            recordedBlob,
+            recordedMimeTypeRef.current,
+            timeoutMs
+          );
+          if (audioRes.ok && audioRes.data) {
+            serverSpeechEverActiveRef.current = true;
+            setFailedAudioBlob(null);
+            ev = audioRes.data;
+            if (audioRes.data.transcript) {
+              usedAnswerText = audioRes.data.transcript;
+              setCandidateAnswer(audioRes.data.transcript);
             }
-            if (typeof sm.filler_word_count === 'number') {
-              setFillerWordsCount(sm.filler_word_count);
+            if (audioRes.data.speech_metrics) {
+              const sm = audioRes.data.speech_metrics;
+              if (typeof sm.words_per_minute === 'number') {
+                setSpeakingPace(Math.round(sm.words_per_minute));
+              }
+              if (typeof sm.filler_word_count === 'number') {
+                setFillerWordsCount(sm.filler_word_count);
+              }
             }
+            setSpeechSourceLabel('Whisper');
+          } else if (
+            audioRes.status === 422 &&
+            audioRes.data?.code === 'no_speech' &&
+            !hasText
+          ) {
+            audioChunksRef.current = [];
+            setFailedAudioBlob(null);
+            setHasRecordedAudio(false);
+            setIsSubmitting(false);
+            return;
+          } else if (!hasText) {
+            setFailedAudioBlob(recordedBlob);
+            setAudioUploadError('Could not process your audio. Retry or type your answer.');
+            setIsSubmitting(false);
+            return;
           }
-          setSpeechSourceLabel('Whisper');
-        } else if (
-          audioRes.status === 422 &&
-          audioRes.data?.code === 'no_speech' &&
-          !hasText
-        ) {
-          audioChunksRef.current = [];
-          failedAudioBlobRef.current = null;
-          setHasRecordedAudio(false);
-          setIsSubmitting(false);
-          return;
-        } else if (!hasText) {
-          failedAudioBlobRef.current = recordedBlob;
-          setAudioUploadError('Could not process your audio. Retry or type your answer.');
-          setIsSubmitting(false);
-          return;
         }
       }
 
@@ -1048,7 +1050,7 @@ export default function InterviewArena({
       }
 
       audioChunksRef.current = [];
-      failedAudioBlobRef.current = null;
+      setFailedAudioBlob(null);
       setHasRecordedAudio(false);
       setCurrentEvaluation(ev);
 
@@ -1468,20 +1470,6 @@ export default function InterviewArena({
                       )}
                     </div>
                   </div>
-
-                  {audioUploadError && (
-                    <div className="p-3 border border-red-500/50 bg-red-950/30 flex items-center justify-between gap-3 font-mono text-[11px] text-red-300">
-                      <span>{audioUploadError}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleSubmitAnswer(failedAudioBlobRef.current)}
-                        disabled={isSubmitting || !failedAudioBlobRef.current}
-                        className="px-3 py-1 bg-red-500/20 hover:bg-red-500/40 border border-red-400/50 text-red-200 uppercase tracking-wider cursor-pointer disabled:opacity-40"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  )}
 
                 </div>
 
@@ -1924,6 +1912,11 @@ export default function InterviewArena({
                   <div className="flex items-center justify-between font-mono text-[11px]">
                     <span className="text-white/40 uppercase tracking-widest flex items-center gap-1.5">
                       <Terminal size={12} className="text-amber-500" /> CANDIDATE_RESPONSE_INPUT
+                      {serverSpeech && !speechModelReady && (
+                        <span className="ml-2 px-1.5 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-400 text-[9px] tracking-wider normal-case">
+                          Whisper warming up…
+                        </span>
+                      )}
                     </span>
                     <button
                       onClick={() => {
@@ -2017,7 +2010,7 @@ export default function InterviewArena({
                           }
                           mediaRecorderRef.current = null;
                           audioChunksRef.current = [];
-                          failedAudioBlobRef.current = null;
+                          setFailedAudioBlob(null);
                           setHasRecordedAudio(false);
                         }}
                         className="px-4 py-3 border-[2px] border-white/10 hover:border-white/30 text-white/40 font-mono text-[12px] uppercase tracking-wider transition-colors cursor-pointer"
@@ -2058,8 +2051,8 @@ export default function InterviewArena({
                       <span>{audioUploadError}</span>
                       <button
                         type="button"
-                        onClick={() => handleSubmitAnswer(failedAudioBlobRef.current)}
-                        disabled={isSubmitting || !failedAudioBlobRef.current}
+                        onClick={() => handleSubmitAnswer(failedAudioBlob)}
+                        disabled={isSubmitting || !failedAudioBlob}
                         className="px-3 py-1 bg-red-500/20 hover:bg-red-500/40 border border-red-400/50 text-red-200 uppercase tracking-wider cursor-pointer disabled:opacity-40"
                       >
                         Retry
